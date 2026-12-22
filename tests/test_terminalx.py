@@ -6,6 +6,7 @@ from pathlib import Path
 
 import TerminalX
 
+
 class TerminalXTests(unittest.TestCase):
     def test_aliases(self):
         self.assertEqual(TerminalX.ALIASES["ls"], "dir")
@@ -16,7 +17,7 @@ class TerminalXTests(unittest.TestCase):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             TerminalX.cmd_ver()
-        self.assertIn("TerminalX", buffer.getvalue())
+        self.assertIn(f"TerminalX [Version {TerminalX.__version__}]", buffer.getvalue())
 
     def test_directory_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,6 +39,7 @@ class TerminalXTests(unittest.TestCase):
         output = buffer.getvalue().lower()
         self.assertIn("dir", output)
         self.assertIn("tasklist", output)
+
 
 if __name__ == "__main__":
     unittest.main()

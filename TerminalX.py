@@ -1,1181 +1,765 @@
-"""
-TerminalX - Enhanced Terminal Emulator
-Version: 2.1
-"""
+"""TerminalX, a cross-platform terminal with CMD-style built-ins."""
 
+import getpass
+import glob
 import os
 import platform
-import socket
-import random
-import string
-import time
-import subprocess
-import json
-import hashlib
-from datetime import datetime
-import sys
-import shutil
-import glob
 import re
-import threading
-import getpass
-import zipfile
-import tarfile
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import time
+from collections import deque
+from datetime import datetime
+from functools import wraps
+from itertools import islice, zip_longest
+from pathlib import Path
 
-# Constants and Configuration
-DRIVE_PATHS = {
-    'A': 'A:/',
-    'B': 'B:/',
-    'C': 'C:/',
-    'D': 'D:/',
-    'E': 'E:/',
-    'F': 'F:/',
-    'G': 'G:/',
-    'H': 'H:/',
-    'I': 'I:/',
-    'J': 'J:/',
-    'K': 'K:/',
-    'L': 'L:/',
-    'M': 'M:/',
-    'N': 'N:/',
-    'O': 'O:/',
-    'P': 'P:/',
-    'Q': 'Q:/',
-    'R': 'R:/',
-    'S': 'S:/',
-    'T': 'T:/',
-    'U': 'U:/',
-    'V': 'V:/',
-    'W': 'W:/',
-    'X': 'X:/',
-    'Y': 'Y:/',
-    'Z': 'Z:/'
-}
+try:
+    import psutil
+    from psutil import Error as ProcessError
+except ImportError:  # Running the source directly without optional process tools.
+    psutil = None
+    ProcessError = OSError
 
-HOST_NAME = socket.gethostname()
-HOST_IP = socket.gethostbyname(HOST_NAME)
-# Fixed the CHARS string - removed the problematic quote
-CHARS = string.ascii_letters + string.digits + '!@#$%^&*().,?~[]{}+=_-|:;"<>/'
+
+__version__ = "1.1.0"
 
 COLOR_CODES = {
-    'default': '\033[0m',
-    'black': '\033[90m',
-    'red': '\033[91m',
-    'green': '\033[92m',
-    'yellow': '\033[93m',
-    'blue': '\033[94m',
-    'magenta': '\033[95m',
-    'cyan': '\033[96m',
-    'white': '\033[97m',
-    'bright_red': '\033[1;31m',
-    'bright_green': '\033[1;32m',
-    'bright_blue': '\033[1;34m',
-    'bright_yellow': '\033[1;33m',
-    'bright_cyan': '\033[1;36m',
-    'bright_magenta': '\033[1;35m'
+    "default": "\033[0m",
+    "red": "\033[91m",
+    "green": "\033[92m",
+    "yellow": "\033[93m",
+    "blue": "\033[94m",
+    "cyan": "\033[96m",
+    "bright_red": "\033[1;31m",
+    "bright_green": "\033[1;32m",
 }
+if not sys.stdout.isatty() or "NO_COLOR" in os.environ:
+    COLOR_CODES = dict.fromkeys(COLOR_CODES, "")
 
-# Comprehensive CMD-equivalent aliases
-ALIASES = {
-    'ls': 'dir',
-    'cls': 'clear',
-    'pwd': 'cd',
-    'cat': 'type',
-    'cp': 'copy',
-    'mv': 'move',
-    'rm': 'del',
-    'rmdir': 'rd',
-    'mkdir': 'md',
-    'ps': 'tasklist',
-    'kill': 'taskkill',
-    'which': 'where',
-    'find': 'findstr',
-    'grep': 'findstr',
-    'head': 'more',
-    'tail': 'more',
-    'touch': 'echo.',
-    'exit': 'quit',
-    'logout': 'quit',
-    'shutdown': 'poweroff',
-    'reboot': 'restart'
-}
-
-# Global variables
-CURRENT_COLOR = COLOR_CODES['default']
+CURRENT_COLOR = COLOR_CODES["default"]
 CURRENT_DIR = os.getcwd()
 COMMAND_HISTORY = []
-ENVIRONMENT_VARS = dict(os.environ)
+ENVIRONMENT_VARS = os.environ
+COMMANDS = {}
+ALIASES = {}
+
+
+def _command(name, usage="", aliases=()):
+    """Register a built-in and keep its aliases, usage and help together."""
+    def register(handler):
+        @wraps(handler)
+        def invoke(args=""):
+            try:
+                if not usage and args.strip():
+                    raise ValueError(f"Usage: {name.upper()}")
+                return handler(args.strip())
+            except (OSError, ValueError, OverflowError, ProcessError) as exc:
+                print(f"{name.upper()}: {exc}")
+
+        invoke.usage = f"{name.upper()} {usage}".rstrip()
+        COMMANDS[name] = invoke
+        for alias in aliases:
+            ALIASES[alias] = name
+        return invoke
+
+    return register
+
+
+def _arguments(text):
+    """Group double-quoted fields without treating Windows backslashes as escapes."""
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.escape = lexer.commenters = ""
+    lexer.quotes = '"'
+    return list(lexer)
+
+
+def _path(text):
+    # One-path commands historically also allow unquoted spaces.
+    if '"' in text:
+        fields = _arguments(text)
+        if len(fields) != 1:
+            raise ValueError("Expected one path. Put paths with spaces in double quotes.")
+        text = fields[0]
+    if not text:
+        raise ValueError("A path is required.")
+    return text
+
+
+def _pair(text):
+    fields = _arguments(text)
+    if len(fields) != 2 or not all(fields):
+        raise ValueError("Expected two arguments. Put paths with spaces in double quotes.")
+    return fields
+
 
 def show_banner():
-    """Display TerminalX banner"""
-    banner = f"""
-{COLOR_CODES['bright_red']}
-
+    banner = f"""{COLOR_CODES['bright_red']}
 ████████╗███████╗██████╗░███╗░░░███╗██╗███╗░░██╗░█████╗░██╗░░░░░██╗░░██╗
 ╚══██╔══╝██╔════╝██╔══██╗████╗░████║██║████╗░██║██╔══██╗██║░░░░░╚██╗██╔╝
 ░░░██║░░░█████╗░░██████╔╝██╔████╔██║██║██╔██╗██║███████║██║░░░░░░╚███╔╝░
 ░░░██║░░░██╔══╝░░██╔══██╗██║╚██╔╝██║██║██║╚████║██╔══██║██║░░░░░░██╔██╗░
 ░░░██║░░░███████╗██║░░██║██║░╚═╝░██║██║██║░╚███║██║░░██║███████╗██╔╝╚██╗
 ░░░╚═╝░░░╚══════╝╚═╝░░╚═╝╚═╝░░░░░╚═╝╚═╝╚═╝░░╚══╝╚═╝░░╚═╝╚══════╝╚═╝░░╚═╝
-
-{COLOR_CODES['default']}
-
-{COLOR_CODES['bright_green']}TerminalX [Version X.1] - Terminal Environment{COLOR_CODES['default']}
-{COLOR_CODES['yellow']}Type 'help' for commands.{COLOR_CODES['default']}
-{COLOR_CODES['cyan']}Enhanced with 100+ commands for professional use.{COLOR_CODES['default']}
-"""
-    print(banner)
-
-# ========== FILE AND DIRECTORY OPERATIONS ==========
-
-def cmd_dir(args=""):
-    """List directory contents (equivalent to Windows DIR command)"""
-    if not args:
-        path = CURRENT_DIR
-    else:
-        path = args.strip()
-        if not os.path.exists(path):
-            print(f"{COLOR_CODES['red']}The system cannot find the path specified.{COLOR_CODES['default']}")
-            return
-
+{COLOR_CODES['default']}"""
     try:
-        print(f"{COLOR_CODES['cyan']} Directory of {path}{COLOR_CODES['default']}")
-        print()
+        print(banner)
+    except UnicodeEncodeError:
+        pass  # The version line also works on legacy Windows code pages.
+    print(f"{COLOR_CODES['bright_green']}TerminalX [Version {__version__}]{COLOR_CODES['default']}")
+    print("Type HELP for commands.")
 
-        items = os.listdir(path)
-        total_files = 0
-        total_dirs = 0
-        total_size = 0
 
-        for item in sorted(items):
-            item_path = os.path.join(path, item)
-            try:
-                stat = os.stat(item_path)
-                mod_time = datetime.fromtimestamp(stat.st_mtime).strftime("%m/%d/%Y  %I:%M %p")
+# File and directory commands
 
-                if os.path.isdir(item_path):
-                    print(f"{mod_time}    {COLOR_CODES['blue']}<DIR>{COLOR_CODES['default']}          {item}")
-                    total_dirs += 1
-                else:
-                    size = stat.st_size
-                    print(f"{mod_time}        {size:>12,} {item}")
-                    total_files += 1
-                    total_size += size
-            except:
-                print(f"{'?' * 20}    {COLOR_CODES['red']}ERROR{COLOR_CODES['default']}         {item}")
+@_command("dir", "[path]", ("ls",))
+def cmd_dir(args):
+    """List files and subdirectories."""
+    path = _path(args) if args else CURRENT_DIR
+    items = sorted(os.listdir(path))
+    print(f" Directory of {path}\n")
+    files = directories = total = 0
+    for item in items:
+        try:
+            info = os.stat(os.path.join(path, item))
+            stamp = datetime.fromtimestamp(info.st_mtime).strftime("%m/%d/%Y  %I:%M %p")
+            if stat.S_ISDIR(info.st_mode):
+                directories += 1
+                print(f"{stamp}    <DIR>          {item}")
+            else:
+                files += 1
+                total += info.st_size
+                print(f"{stamp}        {info.st_size:>12,} {item}")
+        except (OSError, OverflowError, ValueError) as exc:
+            print(f"{item}: {exc}")
+    print(f"{files:>15} File(s) {total:>15,} bytes")
+    print(f"{directories:>15} Dir(s)")
 
-        print(f"{COLOR_CODES['green']}{total_files:>15} File(s) {total_size:>15,} bytes{COLOR_CODES['default']}")
-        print(f"{COLOR_CODES['green']}{total_dirs:>15} Dir(s){COLOR_CODES['default']}")
 
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
-
-def cmd_cd(args=""):
-    """Change directory (equivalent to Windows CD command)"""
+@_command("cd", "[/D] [path]", ("pwd",))
+def cmd_cd(args):
+    """Show or change the working directory."""
     global CURRENT_DIR
-
     if not args:
         print(CURRENT_DIR)
         return
+    if args.lower().startswith(("/d ", "/d\t")):
+        args = args[2:].lstrip()
+    path = os.path.expanduser(_path(args))
+    if os.name == "nt" and re.fullmatch("[a-zA-Z]:", path):
+        path += "\\"
+    os.chdir(path)
+    CURRENT_DIR = os.getcwd()
 
-    path = args.strip()
 
-    # Handle special cases
-    if path == "..":
-        path = os.path.dirname(CURRENT_DIR)
-    elif path == "\\":
-        path = "\\"
-    elif path == "~":
-        path = os.path.expanduser("~")
-    elif len(path) == 2 and path[1] == ':':
-        path += '\\'
+@_command("md", "path", ("mkdir",))
+def cmd_md(args):
+    """Create a directory and any missing parents."""
+    os.makedirs(_path(args), exist_ok=True)
+    print("Directory created successfully.")
 
-    try:
-        os.chdir(path)
-        CURRENT_DIR = os.getcwd()
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}The system cannot find the path specified.{COLOR_CODES['default']}")
 
-def cmd_md(args=""):
-    """Create directory (equivalent to Windows MD/MKDIR command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+@_command("rd", "path", ("rmdir",))
+def cmd_rd(args):
+    """Remove one empty directory. Recursive deletion is unsupported."""
+    if any(part.lower() in ("/s", "/q") for part in _arguments(args)):
+        raise ValueError("Only empty directories can be removed. /S and /Q are unsupported.")
+    os.rmdir(_path(args))
+    print("Directory removed successfully.")
 
-    try:
-        os.makedirs(args.strip(), exist_ok=True)
-        print(f"{COLOR_CODES['green']}Directory created successfully.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
 
-def cmd_rd(args=""):
-    """Remove directory (equivalent to Windows RD/RMDIR command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+@_command("copy", "source destination", ("cp",))
+def cmd_copy(args):
+    """Copy a file to another file or directory."""
+    source, destination = _pair(args)
+    shutil.copy2(source, destination)
+    print("1 file copied.")
 
-    path = args.strip()
-    if not os.path.exists(path):
-        print(f"{COLOR_CODES['red']}The system cannot find the file specified.{COLOR_CODES['default']}")
-        return
 
-    try:
-        if "/s" in args.lower():
-            shutil.rmtree(path)
-        else:
-            os.rmdir(path)
-        print(f"{COLOR_CODES['green']}Directory removed successfully.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
+@_command("move", "source destination", ("mv",))
+def cmd_move(args):
+    """Move a file or directory."""
+    source, destination = _pair(args)
+    shutil.move(source, destination)
+    print("Move completed.")
 
-def cmd_copy(args=""):
-    """Copy files (equivalent to Windows COPY command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
 
-    parts = args.strip().split()
-    if len(parts) < 2:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+@_command("ren", "source newname", ("rename",))
+def cmd_ren(args):
+    """Rename a file or directory without replacing an existing item."""
+    source, name = _pair(args)
+    if not os.path.dirname(name):
+        name = os.path.join(os.path.dirname(source), name)
+    if os.path.lexists(name):
+        raise FileExistsError(f"Destination already exists: {name}")
+    os.rename(source, name)
+    print("Rename completed.")
 
-    source, dest = parts[0], parts[1]
 
-    try:
-        if os.path.isfile(source):
-            shutil.copy2(source, dest)
-            print(f"{COLOR_CODES['green']}        1 file(s) copied.{COLOR_CODES['default']}")
-        else:
-            print(f"{COLOR_CODES['red']}The system cannot find the file specified.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
+@_command("del", "filename or pattern", ("delete", "rm"))
+def cmd_del(args):
+    """Remove files only. Unquoted * and ? match multiple files."""
+    path = _path(args)
+    if any(part.lower() in ("/s", "/p", "/q", "/f") for part in _arguments(args)):
+        raise ValueError("Deletion switches are unsupported.")
+    if '"' not in args and ("*" in path or "?" in path):
+        targets = glob.glob(path)
+        if not targets:
+            raise FileNotFoundError(f"No matches for {path}")
+    else:
+        targets = [path]
+    # Check the full selection before modifying anything.
+    for target in targets:
+        if os.path.isdir(target) and not os.path.islink(target):
+            raise IsADirectoryError(f"Cannot delete a directory: {target}")
+    for target in targets:
+        os.remove(target)
+    print(f"{len(targets)} file(s) deleted.")
 
-def cmd_move(args=""):
-    """Move files (equivalent to Windows MOVE command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
 
-    parts = args.strip().split()
-    if len(parts) < 2:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+@_command("type", "file", ("cat",))
+def cmd_type(args):
+    """Display a UTF-8 text file."""
+    with open(_path(args), encoding="utf-8") as stream:
+        shutil.copyfileobj(stream, sys.stdout)
 
-    source, dest = parts[0], parts[1]
 
-    try:
-        shutil.move(source, dest)
-        print(f"{COLOR_CODES['green']}        1 file(s) moved.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
+@_command("more", "file")
+def cmd_more(args):
+    """Display a text file one page at a time."""
+    with open(_path(args), encoding="utf-8") as stream:
+        for number, line in enumerate(stream):
+            if number and number % 20 == 0:
+                input("-- More --")
+            print(line, end="")
 
-def cmd_del(args=""):
-    """Delete files (equivalent to Windows DEL command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
 
-    filename = args.strip()
+@_command("head", "file")
+def cmd_head(args):
+    """Print the first ten lines."""
+    with open(_path(args), encoding="utf-8") as stream:
+        sys.stdout.writelines(islice(stream, 10))
 
-    try:
-        if '*' in filename or '?' in filename:
-            files = glob.glob(filename)
-            if not files:
-                print(f"{COLOR_CODES['red']}Could Not Find {filename}{COLOR_CODES['default']}")
-                return
-            for file in files:
-                os.remove(file)
-            print(f"{COLOR_CODES['green']}{len(files)} file(s) deleted.{COLOR_CODES['default']}")
-        else:
-            if os.path.exists(filename):
-                os.remove(filename)
-                print(f"{COLOR_CODES['green']}1 file deleted.{COLOR_CODES['default']}")
-            else:
-                print(f"{COLOR_CODES['red']}Could Not Find: {filename}{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
 
-def cmd_ren(args=""):
-    """Rename files (equivalent to Windows REN command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+@_command("tail", "file")
+def cmd_tail(args):
+    """Print the last ten lines."""
+    with open(_path(args), encoding="utf-8") as stream:
+        sys.stdout.writelines(deque(stream, maxlen=10))
 
-    parts = args.strip().split()
-    if len(parts) < 2:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
 
-    old_name, new_name = parts[0], parts[1]
+@_command("touch", "file")
+def cmd_touch(args):
+    """Create an empty file or update its modification time."""
+    Path(_path(args)).touch()
 
-    try:
-        os.rename(old_name, new_name)
-        print(f"{COLOR_CODES['green']}File renamed successfully.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
 
-def cmd_type(args=""):
-    """Display file contents (equivalent to Windows TYPE command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
+# System and process information
 
-    filename = args.strip()
+@_command("ver", aliases=("version",))
+def cmd_ver(args):
+    """Show TerminalX and operating system versions."""
+    print(f"TerminalX [Version {__version__}]")
+    print(f"Based on: {platform.system()} {platform.release()}")
 
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            print(f.read())
-    except FileNotFoundError:
-        print(f"{COLOR_CODES['red']}The system cannot find the file specified.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
 
-def cmd_more(args=""):
-    """Display file contents page by page (equivalent to Windows MORE command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}The syntax of the command is incorrect.{COLOR_CODES['default']}")
-        return
-
-    filename = args.strip()
-
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-
-        lines_per_page = 20
-        for i in range(0, len(lines), lines_per_page):
-            for line in lines[i:i+lines_per_page]:
-                print(line, end='')
-
-            if i + lines_per_page < len(lines):
-                input(f"{COLOR_CODES['yellow']}-- More --{COLOR_CODES['default']}")
-
-    except FileNotFoundError:
-        print(f"{COLOR_CODES['red']}The system cannot find the file specified.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
-
-# ========== SYSTEM INFORMATION COMMANDS ==========
-
-def cmd_ver(args=""):
-    """Display version information (equivalent to Windows VER command)"""
-    print(f"{COLOR_CODES['green']}TerminalX [Version X.1.0]{COLOR_CODES['default']}")
-    print(f"{COLOR_CODES['cyan']}Based on: {platform.system()} {platform.release()}{COLOR_CODES['default']}")
-
-def cmd_systeminfo(args=""):
-    """Display comprehensive system information"""
-    print(f"{COLOR_CODES['cyan']}System Information{COLOR_CODES['default']}")
-    print("=" * 50)
-    print(f"Host Name:                 {HOST_NAME}")
-    print(f"OS Name:                   {platform.system()}")
-    print(f"OS Version:                {platform.release()}")
-    print(f"OS Manufacturer:           {platform.version()}")
-    print(f"System Manufacturer:       {platform.machine()}")
-    print(f"System Type:               {platform.architecture()[0]}")
-    print(f"Processor:                 {platform.processor()}")
-    print(f"Python Version:            {platform.python_version()}")
-    print(f"Current User:              {getpass.getuser()}")
-
-    # Memory information (if psutil is available)
-    try:
-        import psutil
+@_command("systeminfo")
+def cmd_systeminfo(args):
+    """Show host, operating system, Python and memory information."""
+    print(f"Host name: {socket.gethostname()}")
+    print(f"Operating system: {platform.system()} {platform.release()}")
+    print(f"OS version: {platform.version()}")
+    print(f"Architecture: {platform.machine()}")
+    print(f"Processor: {platform.processor() or 'Unknown'}")
+    print(f"Python version: {platform.python_version()}")
+    print(f"Current user: {getpass.getuser()}")
+    if psutil is None:
+        print("Memory information requires psutil.")
+    else:
         memory = psutil.virtual_memory()
-        print(f"Total Physical Memory:     {memory.total // (1024**3):,} GB")
-        print(f"Available Physical Memory: {memory.available // (1024**3):,} GB")
-    except ImportError:
-        print("Total Physical Memory:     N/A (psutil not installed.)")
+        print(f"Total physical memory: {memory.total / 2**30:.1f} GiB")
+        print(f"Available physical memory: {memory.available / 2**30:.1f} GiB")
 
-def cmd_hostname(args=""):
-    """Display computer name"""
-    print(HOST_NAME)
 
-def cmd_ipconfig(args=""):
-    """Display network configuration"""
-    print(f"{COLOR_CODES['cyan']}Windows IP Configuration{COLOR_CODES['default']}")
-    print()
-    print(f"Host Name . . . . . . . . . . . . : {HOST_NAME}")
-    print(f"Primary Dns Suffix  . . . . . . . :")
-    print(f"Node Type . . . . . . . . . . . . : Hybrid")
-    print(f"IP Routing Enabled. . . . . . . . : No")
-    print(f"WINS Proxy Enabled. . . . . . . . : No")
-    print()
-    print(f"Ethernet adapter Local Area Connection:")
-    print()
-    print(f"   Connection-specific DNS Suffix  . :")
-    print(f"   Description . . . . . . . . . . . : Network Adapter")
-    print(f"   Physical Address. . . . . . . . . : XX-XX-XX-XX-XX-XX")
-    print(f"   DHCP Enabled. . . . . . . . . . . : Yes")
-    print(f"   IP Address. . . . . . . . . . . . : {HOST_IP}")
+@_command("hostname")
+def cmd_hostname(args):
+    """Display the computer name."""
+    print(socket.gethostname())
 
-def cmd_whoami(args=""):
-    """Display current username"""
-    try:
-        username = getpass.getuser()
-        domain = os.environ.get('USERDOMAIN', HOST_NAME)
-        print(f"{domain}\\{username}")
-    except:
-        print("Unknown User")
 
-def cmd_date(args=""):
-    """Display or set system date"""
-    if args:
-        print(f"{COLOR_CODES['red']}Setting date is not supported in TerminalX.{COLOR_CODES['default']}")
+@_command("whoami")
+def cmd_whoami(args):
+    """Display the current account."""
+    domain = os.environ.get("USERDOMAIN")
+    print((domain + "\\" if domain else "") + getpass.getuser())
+
+
+@_command("date")
+def cmd_date(args):
+    """Display the current date."""
+    print(datetime.now().strftime("The current date is: %a %m/%d/%Y"))
+
+
+@_command("time")
+def cmd_time(args):
+    """Display the current time."""
+    now = datetime.now()
+    print(f"The current time is: {now:%I:%M:%S}.{now.microsecond // 10000:02} {now:%p}")
+
+
+@_command("tasklist", aliases=("ps",))
+def cmd_tasklist(args):
+    """Display running processes, process IDs and memory usage."""
+    if psutil is None:
+        fallback = ["tasklist"] if os.name == "nt" else ["ps", "aux"]
+        subprocess.run(fallback, shell=False, check=False)
         return
+    print(f"{'Image Name':<25} {'PID':<8} {'Memory Usage':>15}")
+    for proc in psutil.process_iter(["pid", "name", "memory_info"]):
+        info = proc.info
+        memory = info["memory_info"]
+        usage = f"{memory.rss // 2**20} MiB" if memory else "Unknown"
+        print(f"{info['name'] or 'Unknown':<25} {info['pid']:<8} {usage:>15}")
 
-    current_date = datetime.now()
-    print(f"The current date is: {current_date.strftime('%a %m/%d/%Y')}")
 
-def cmd_time(args=""):
-    """Display or set system time"""
-    if args:
-        print(f"{COLOR_CODES['red']}Setting time is not supported in TerminalX.{COLOR_CODES['default']}")
+@_command("taskkill", "[/F] (/PID id | /IM name)", ("kill",))
+def cmd_taskkill(args):
+    """Terminate by PID or exact image name. /F requests forced termination."""
+    parts = _arguments(args)
+    if parts == ["/?"]:
+        print(cmd_taskkill.usage)
         return
-
-    current_time = datetime.now()
-    print(f"The current time is: {current_time.strftime('%I:%M:%S.%f')[:-4]} {current_time.strftime('%p')}")
-
-# ========== PROCESS MANAGEMENT COMMANDS ==========
-
-def _run_external_command(command_line):
-    """Run an external executable without invoking a shell."""
-    try:
-        parts = shlex.split(command_line, posix=(os.name != "nt"))
-    except ValueError as exc:
-        print(f"{COLOR_CODES['red']}Invalid command syntax: {exc}{COLOR_CODES['default']}")
+    if len(parts) == 1 and parts[0].isdecimal():
+        parts.insert(0, "/pid")
+    force = len(parts) == 3 and parts[0].lower() == "/f"
+    if force:
+        parts = parts[1:]
+    elif len(parts) == 3 and parts[-1].lower() == "/f":
+        force = True
+        parts = parts[:-1]
+    if len(parts) != 2 or not parts[1] or parts[0].lower() not in ("/pid", "/im"):
+        raise ValueError(cmd_taskkill.usage)
+    mode, value = parts
+    if psutil is None:
+        print("Process management requires psutil.")
         return
-    if not parts:
-        return
     try:
-        subprocess.run(parts, shell=False, check=False)
-    except FileNotFoundError:
-        print(f"{COLOR_CODES['red']}'{parts[0]}' is not recognized as an executable command.{COLOR_CODES['default']}")
-    except OSError as exc:
-        print(f"{COLOR_CODES['red']}Command failed: {exc}{COLOR_CODES['default']}")
-
-def cmd_tasklist(args=""):
-    """Display running processes (equivalent to Windows TASKLIST command)"""
-    try:
-        import psutil
-        print(f"{COLOR_CODES['cyan']}{'Image Name':<25} {'PID':<8} {'Memory Usage':<15}{COLOR_CODES['default']}")
-        print("=" * 50)
-        
-        for proc in psutil.process_iter(['pid', 'name', 'memory_info']):
-            try:
-                name = proc.info['name']
-                pid = proc.info['pid']
-                memory = proc.info['memory_info'].rss // (1024 * 1024)  # Convert to MB
-                print(f"{name:<25} {pid:<8} {memory:>10} MB")
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-                
-    except ImportError:
-        print(f"{COLOR_CODES['yellow']}Process listing requires psutil module.{COLOR_CODES['default']}")
-        print("Alternative: Using basic process listing...")
-        if platform.system().lower() == 'windows':
-            subprocess.run(['tasklist'], shell=False, check=False)
+        if mode.lower() == "/pid":
+            if not value.isdecimal() or int(value) <= 0:
+                raise ValueError("Expected a positive process ID.")
+            targets = [psutil.Process(int(value))]
         else:
-            subprocess.run(['ps', 'aux'], shell=False, check=False)
-
-def cmd_taskkill(args=""):
-    """Terminate processes (equivalent to Windows TASKKILL command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}ERROR: Invalid argument/option - ''.{COLOR_CODES['default']}")
-        print('Type "TASKKILL /?" for usage.')
+            targets = [
+                p for p in psutil.process_iter(["name"])
+                if (p.info["name"] or "").casefold() == value.casefold()
+            ]
+    except psutil.Error as exc:
+        print(f"TASKKILL: {exc}")
         return
-    
-    if "/?" in args:
-        print("TASKKILL [/F] [/PID processid | /IM imagename]")
-        print("")
-        print("Description:")
-        print("    This tool is used to terminate tasks by process id (PID) or image name.")
-        print("")
-        print("Parameter List:")
-        print("    /PID    processid   Specifies the PID of the process to be terminated.")
-        print("    /IM     imagename   Specifies the image name of the process to be terminated.")
-        print("    /F                  Specifies to forcefully terminate the process(es).")
-        return
-    
-    try:
-        import psutil
-        
-        if "/PID" in args:
-            parts = args.split()
-            pid_index = parts.index("/PID") + 1
-            if pid_index < len(parts):
-                pid = int(parts[pid_index])
-                process = psutil.Process(pid)
+    if not targets:
+        print(f"No process named {value} was found.")
+    for process in targets:
+        try:
+            if force:
+                process.kill()
+            else:
                 process.terminate()
-                print(f"{COLOR_CODES['green']}SUCCESS: Sent termination signal to the process with PID. {pid}.{COLOR_CODES['default']}")
-            else:
-                print(f"{COLOR_CODES['red']}ERROR: Invalid argument/option - '/PID'.{COLOR_CODES['default']}")
-        
-        elif "/IM" in args:
-            parts = args.split()
-            im_index = parts.index("/IM") + 1
-            if im_index < len(parts):
-                image_name = parts[im_index]
-                killed = False
-                for proc in psutil.process_iter(['pid', 'name']):
-                    if proc.info['name'].lower() == image_name.lower():
-                        proc.terminate()
-                        killed = True
-                        print(f"{COLOR_CODES['green']}SUCCESS: Sent termination signal to the process \"{image_name}\" with PID. {proc.pid}.{COLOR_CODES['default']}")
-                
-                if not killed:
-                    print(f"{COLOR_CODES['red']}ERROR: The process \"{image_name}\" not found.{COLOR_CODES['default']}")
-            else:
-                print(f"{COLOR_CODES['red']}ERROR: Invalid argument/option - '/IM'.{COLOR_CODES['default']}")
-                
-    except ImportError:
-        print(f"{COLOR_CODES['yellow']}Process management requires psutil module.{COLOR_CODES['default']}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}ERROR: {e}{COLOR_CODES['default']}")
+            print(f"Sent a termination request to PID {process.pid}.")
+        except psutil.Error as exc:
+            print(f"TASKKILL: {exc}")
 
-# ========== NETWORK COMMANDS ==========
 
-def cmd_ping(args=""):
-    """Ping a host (equivalent to Windows PING command)"""
-    if not args:
-        print(f"{COLOR_CODES['red']}Bad parameter: {args}{COLOR_CODES['default']}")
+# Network utilities
+
+@_command("ipconfig", "[/all]")
+def cmd_ipconfig(args):
+    """Show local IP addresses. /all also displays network masks."""
+    if args.lower() not in ("", "/all"):
+        raise ValueError(cmd_ipconfig.usage)
+    host = socket.gethostname()
+    print(f"Host name: {host}")
+    if psutil is None:
+        print("Addresses resolved for this host (install psutil for interface details):")
+        for address in _resolve(host):
+            print(address)
         return
+    for name, entries in psutil.net_if_addrs().items():
+        for entry in entries:
+            if entry.family in (socket.AF_INET, socket.AF_INET6):
+                mask = f"  mask {entry.netmask}" if args and entry.netmask else ""
+                print(f"{name}: {entry.address}{mask}")
 
-    host = args.strip().split()[0]  # Get first argument as host
-    
-    # Validate host to prevent command injection
-    # Allow only alphanumeric, dots, hyphens, and colons (for IPv6)
-    if not re.match(r'^[a-zA-Z0-9.\-:]+$', host):
-        print(f"{COLOR_CODES['red']}Invalid host format.{COLOR_CODES['default']}")
-        return
 
-    # Default ping behavior
-    count = 4
-    if "-t" in args:
-        count = 999999  # Continuous ping
-    elif "-n" in args:
-        parts = args.split()
-        try:
-            n_index = parts.index("-n") + 1
-            if n_index < len(parts):
-                count = int(parts[n_index])
-        except (ValueError, IndexError):
-            pass
-
-    print(f"Pinging {host} with 32 bytes of data:")
-    print()
-
-    param = '-n' if platform.system().lower() == 'windows' else '-c'
-    cmd = ['ping', param, str(count), host]
-
-    try:
-        subprocess.run(cmd, shell=False, check=False)
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Ping request could not find host. {host}.{COLOR_CODES['default']}")
-
-def cmd_netstat(args=""):
-    """Display network statistics (equivalent to Windows NETSTAT command)"""
-    try:
-        if platform.system().lower() == 'windows':
-            subprocess.run(['netstat', *shlex.split(args, posix=(os.name != 'nt'))], shell=False, check=False)
+@_command("ping", "[-t | -n count] host")
+def cmd_ping(args):
+    """Ping one host. Use Ctrl+C to stop continuous mode."""
+    parts = deque(_arguments(args))
+    host = count = None
+    continuous = False
+    while parts:
+        token = parts.popleft()
+        if token.lower() == "-t" and count is None and not continuous:
+            continuous = True
+        elif token.lower() == "-n" and count is None and not continuous:
+            if not parts or not parts[0].isdecimal() or int(parts[0]) <= 0:
+                raise ValueError("Expected a positive count after -n.")
+            count = int(parts.popleft())
+        elif host is None and re.fullmatch(r"[a-zA-Z0-9:][a-zA-Z0-9.:-]*", token):
+            host = token
         else:
-            # Linux/Mac equivalent
-            if args:
-                subprocess.run(['netstat', *shlex.split(args, posix=(os.name != 'nt'))], shell=False, check=False)
-            else:
-                subprocess.run(['netstat', '-tuln'], shell=False, check=False)
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
-
-def cmd_nslookup(args=""):
-    """DNS lookup utility (equivalent to Windows NSLOOKUP command)"""
-    if not args:
-        print("Default Server:  dns.google")
-        print("Address:  8.8.8.8")
-        print()
-        print("> ", end="")
-        host = input().strip()
-        if not host:
-            return
+            raise ValueError(cmd_ping.usage)
+    if not host:
+        raise ValueError(cmd_ping.usage)
+    windows = platform.system() == "Windows"
+    if continuous:
+        options = ["-t"] if windows else []
     else:
-        host = args.strip()
+        options = ["-n" if windows else "-c", str(count or 4)]
+    subprocess.run(["ping", *options, host], shell=False, check=False)
 
-    try:
-        import socket
-        ip_address = socket.gethostbyname(host)
-        print(f"Server:  dns.google")
-        print(f"Address:  8.8.8.8")
-        print()
-        print(f"Non-authoritative answer:")
-        print(f"Name:    {host}")
-        print(f"Address:  {ip_address}")
-    except Exception as e:
-        print(f"{COLOR_CODES['red']}DNS request timed out.{COLOR_CODES['default']}")
 
-# ========== TEXT PROCESSING COMMANDS ==========
+@_command("netstat", "[options]")
+def cmd_netstat(args):
+    """Run the host system's netstat with optional arguments."""
+    options = _arguments(args)
+    if not options and platform.system() == "Linux":
+        options = ["-tuln"]
+    subprocess.run(["netstat", *options], shell=False, check=False)
 
-def cmd_findstr(args=""):
-    """Search for strings in files (equivalent to Windows FINDSTR command)"""
-    if not args:
-        print("FINDSTR: Bad command line.")
-        return
 
-    parts = args.strip().split('"')
-    if len(parts) >= 3:  # "search string" filename format
-        search_string = parts[1]
-        filename = parts[2].strip()
-    else:
-        # Space-separated format
-        parts = args.strip().split()
-        if len(parts) < 2:
-            print("FINDSTR: Bad command line.")
-            return
-        search_string = parts[0]
-        filename = parts[1]
+def _resolve(host):
+    results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return sorted({address[0] for *_, address in results})
 
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            line_number = 0
-            found = False
-            for line in f:
-                line_number += 1
-                if search_string.lower() in line.lower():
-                    print(f"{filename}:{line_number}:{line.rstrip()}")
-                    found = True
 
-            if not found:
-                print("FINDSTR: No matches found.")
+@_command("nslookup", "[hostname]")
+def cmd_nslookup(args):
+    """Resolve a host using the system resolver."""
+    host = args or input("Host name: ").strip()
+    if host:
+        for address in _resolve(host):
+            print(f"{host}: {address}")
 
-    except FileNotFoundError:
-        print(f"FINDSTR: Cannot open: {filename}")
-    except Exception as e:
-        print(f"FINDSTR: Error - {e}")
 
-def cmd_sort(args=""):
-    """Sort text file contents (equivalent to Windows SORT command)"""
-    if not args:
-        print("The syntax of the command is incorrect.")
-        return
+# Text processing
 
-    filename = args.strip()
+@_command("findstr", "[/I] text file", ("grep", "find"))
+def cmd_findstr(args):
+    """Search a UTF-8 file for literal text, ignoring case."""
+    if args.lower().startswith(("/i ", "/i\t")):
+        args = args[2:].lstrip()
+    search, filename = _pair(args)
+    needle = search.casefold()
+    found = False
+    with open(filename, encoding="utf-8") as stream:
+        for number, line in enumerate(stream, 1):
+            if needle in line.casefold():
+                text = line.rstrip("\n")
+                print(f"{filename}:{number}:{text}")
+                found = True
+    if not found:
+        print("FINDSTR: No matches found.")
 
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
 
-        sorted_lines = sorted(lines)
-        for line in sorted_lines:
-            print(line, end='')
+@_command("sort", "file")
+def cmd_sort(args):
+    """Print lines in sorted order."""
+    with open(_path(args), encoding="utf-8") as stream:
+        for line in sorted(line.rstrip("\n") for line in stream):
+            print(line)
 
-    except FileNotFoundError:
-        print("The system cannot find the file specified.")
-    except Exception as e:
-        print(f"Error: {e}")
 
-def cmd_fc(args=""):
-    """Compare files (equivalent to Windows FC command)"""
-    parts = args.strip().split()
-    if len(parts) < 2:
-        print("The syntax of the command is incorrect.")
-        return
+@_command("fc", "file1 file2")
+def cmd_fc(args):
+    """Compare two text files by line number."""
+    left, right = _pair(args)
+    different = False
+    with open(left, encoding="utf-8") as first, open(right, encoding="utf-8") as second:
+        for number, (a, b) in enumerate(zip_longest(first, second), 1):
+            if a != b:
+                different = True
+                for filename, line in ((left, a), (right, b)):
+                    print(f"***** {filename}")
+                    text = line.rstrip("\n") if line is not None else "[end of file]"
+                    print(f"{number:5}: {text}")
+    if not different:
+        print("FC: no differences encountered.")
 
-    file1, file2 = parts[0], parts[1]
 
-    try:
-        with open(file1, 'r', encoding='utf-8') as f1:
-            lines1 = f1.readlines()
-        with open(file2, 'r', encoding='utf-8') as f2:
-            lines2 = f2.readlines()
+# Filesystem and environment utilities
 
-        print(f"Comparing files {file1} and {file2}")
+def _is_directory(entry):
+    """Do not descend into directory links or Windows junctions."""
+    if not entry.is_dir(follow_symlinks=False):
+        return False
+    if os.name == "nt":
+        attributes = entry.stat(follow_symlinks=False).st_file_attributes
+        return not (attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return True
 
-        if lines1 == lines2:
-            print("FC: no differences encountered.")
-        else:
-            max_lines = max(len(lines1), len(lines2))
-            for i in range(max_lines):
-                line1 = lines1[i] if i < len(lines1) else ""
-                line2 = lines2[i] if i < len(lines2) else ""
 
-                if line1 != line2:
-                    print(f"***** {file1}")
-                    print(f"{i+1:5}: {line1.rstrip()}")
-                    print(f"***** {file2}")
-                    print(f"{i+1:5}: {line2.rstrip()}")
-                    print("*****")
-
-    except FileNotFoundError as e:
-        print("The system cannot find the file specified.")
-    except Exception as e:
-        print(f"Error: {e}")
-
-# ========== SYSTEM UTILITIES ==========
-
-def cmd_tree(args=""):
-    """Display directory tree structure (equivalent to Windows TREE command)"""
-    path = args.strip() if args else CURRENT_DIR
-
-    if not os.path.exists(path):
-        print("Invalid path - No such file or directory.")
-        return
-
-    print(f"Folder PATH listing for volume.")
-    print(f"Volume serial number is XXXX-XXXX.")
-    print(path)
-
-    def print_tree(directory, prefix=""):
+@_command("tree", "[path]")
+def cmd_tree(args):
+    """List the directory tree without following links."""
+    root = _path(args) if args else CURRENT_DIR
+    if not os.path.isdir(root):
+        raise NotADirectoryError(root)
+    # Keep a stack instead of consuming one Python call frame per directory.
+    stack = [(root, "", "", True)]
+    while stack:
+        path, prefix, branch, descend = stack.pop()
+        print(prefix + branch + (os.path.basename(path) if branch else path))
+        if not descend:
+            continue
+        if branch:
+            prefix += "    " if branch == "`-- " else "|   "
         try:
-            items = sorted(os.listdir(directory))
-            dirs = [item for item in items if os.path.isdir(os.path.join(directory, item))]
-            files = [item for item in items if os.path.isfile(os.path.join(directory, item))]
+            with os.scandir(path) as entries:
+                children = sorted(
+                    (not _is_directory(entry), entry.name) for entry in entries
+                )
+        except OSError as exc:
+            print(f"{prefix}[{exc}]")
+            continue
+        for index, (leaf, name) in enumerate(reversed(children)):
+            branch = "|-- " if index else "`-- "
+            stack.append((os.path.join(path, name), prefix, branch, not leaf))
 
-            # Print directories first
-            for i, dirname in enumerate(dirs):
-                is_last_dir = (i == len(dirs) - 1) and len(files) == 0
-                current_prefix = "└───" if is_last_dir else "├───"
-                print(f"{prefix}{current_prefix}{dirname}")
 
-                next_prefix = prefix + ("    " if is_last_dir else "│   ")
-                print_tree(os.path.join(directory, dirname), next_prefix)
+@_command("attrib", "[path]")
+def cmd_attrib(args):
+    """List directory, read-only and hidden attributes."""
+    paths = [_path(args)] if args else sorted(os.listdir(CURRENT_DIR))
+    for path in paths:
+        info = os.stat(path)
+        attrs = "D" if stat.S_ISDIR(info.st_mode) else ""
+        if not info.st_mode & stat.S_IWRITE:
+            attrs += "R"
+        if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN
+                or os.path.basename(path).startswith(".")):
+            attrs += "H"
+        print(f"{attrs:<10} {path}")
 
-            # Then print files
-            for i, filename in enumerate(files):
-                is_last = i == len(files) - 1
-                current_prefix = "└───" if is_last else "├───"
-                print(f"{prefix}{current_prefix}{filename}")
 
-        except PermissionError:
-            print(f"{prefix}[Access Denied]")
-
-    print_tree(path)
-
-def cmd_attrib(args=""):
-    """Display or change file attributes (equivalent to Windows ATTRIB command)"""
-    if not args:
-        # Display all files in current directory with attributes
-        try:
-            for item in os.listdir(CURRENT_DIR):
-                item_path = os.path.join(CURRENT_DIR, item)
-                attrs = ""
-
-                if os.path.isdir(item_path):
-                    attrs += "D"
-                if os.access(item_path, os.R_OK):
-                    attrs += "R" if not os.access(item_path, os.W_OK) else ""
-                if item.startswith('.'):
-                    attrs += "H"
-
-                attrs = attrs.ljust(10)
-                print(f"{attrs} {item_path}")
-
-        except Exception as e:
-            print(f"Error: {e}")
-    else:
-        filename = args.strip()
-        if os.path.exists(filename):
-            print(f"     {filename}")
-        else:
-            print("File not Found")
-
-def cmd_diskpart():
-    """Disk partitioning utility simulation"""
-    print(f"{COLOR_CODES['yellow']}Microsoft DiskPart version X.1{COLOR_CODES['default']}")
-    print()
-    print("Copyright (C) Microsoft Corporation.")
-    print("On computer: " + HOST_NAME)
-    print()
-    print(f"{COLOR_CODES['red']}WARNING: DiskPart functionality is limited in TerminalX.{COLOR_CODES['default']}")
-    print("Type 'help' for DiskPart commands or 'exit' to return to TerminalX.")
-
+@_command("diskpart")
+def cmd_diskpart(args):
+    """Inspect current volume usage in a read-only prompt."""
+    print("Read-only mode. LIST VOLUME shows the current filesystem. Use EXIT to return.")
     while True:
-        command = input("DISKPART> ").strip().lower()
-
-        if command == 'exit':
-            break
-        elif command == 'help':
-            print("Available commands: list disk, list volume, exit")
-        elif command == 'list disk':
-            print("  Disk ###  Status         Size     Free     Dyn  Gpt")
-            print("  --------  -------------  -------  -------  ---  ---")
-            print("  Disk 0    Online          500 GB      0 B        *")
-        elif command == 'list volume':
-            print("  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info")
-            print("  ----------  ---  -----------  -----  ----------  -------  ---------  --------")
-            print("  Volume 0     C   System       NTFS   Partition    500 GB  Healthy    Boot")
+        choice = input("DISKPART> ").strip().lower()
+        if choice == "exit":
+            return
+        if choice in ("list disk", "list volume"):
+            usage = shutil.disk_usage(CURRENT_DIR)
+            print(f"{CURRENT_DIR}: {usage.total:,} bytes total, {usage.free:,} bytes free")
         else:
-            print(f"Unknown command: {command}")
+            print("Available commands: LIST VOLUME, LIST DISK, EXIT")
 
-# ========== ENVIRONMENT AND REGISTRY ==========
 
-def cmd_set(args=""):
-    """Display or set environment variables (equivalent to Windows SET command)"""
+@_command("set", "[name[=value]]")
+def cmd_set(args):
+    """Show or set session variables. Use NAME= to remove one."""
     if not args:
-        # Display all environment variables
         for key, value in sorted(ENVIRONMENT_VARS.items()):
             print(f"{key}={value}")
-    else:
-        if "=" in args:
-            # Set variable
-            key, value = args.split("=", 1)
-            ENVIRONMENT_VARS[key.strip()] = value.strip()
-            print(f"{COLOR_CODES['green']}Variable set: {key}={value}{COLOR_CODES['default']}")
+        return
+    key, equals, value = args.partition("=")
+    key = key.strip()
+    if not key:
+        raise ValueError("Missing variable name.")
+    if equals:
+        if value:
+            ENVIRONMENT_VARS[key] = value
         else:
-            # Display specific variable
-            key = args.strip()
-            if key in ENVIRONMENT_VARS:
-                print(f"{key}={ENVIRONMENT_VARS[key]}")
-            else:
-                print(f"Environment variable {key} not defined.")
+            ENVIRONMENT_VARS.pop(key, None)
+    elif key in ENVIRONMENT_VARS:
+        print(f"{key}={ENVIRONMENT_VARS[key]}")
+    else:
+        print(f"Environment variable {key} not defined.")
 
-def cmd_path(args=""):
-    """Display or set the PATH variable"""
+
+@_command("path", "[search path]")
+def cmd_path(args):
+    """Show or update the search path inherited by new processes."""
     if args:
-        ENVIRONMENT_VARS['PATH'] = args.strip()
-        print(f"{COLOR_CODES['green']}PATH updated{COLOR_CODES['default']}")
+        ENVIRONMENT_VARS["PATH"] = args
     else:
         print(f"PATH={ENVIRONMENT_VARS.get('PATH', '')}")
 
-def cmd_echo(args=""):
-    """Display message (equivalent to Windows ECHO command)"""
+
+@_command("echo", "[message | ON | OFF]")
+def cmd_echo(args):
+    """Print a message or set the echo state."""
     if not args:
-        echo_state = ENVIRONMENT_VARS.get('ECHO', 'ON')
-        print(f"ECHO is {echo_state}.")
-    elif args.strip().upper() in ['ON', 'OFF']:
-        ENVIRONMENT_VARS['ECHO'] = args.strip().upper()
+        print(f"ECHO is {ENVIRONMENT_VARS.get('ECHO', 'ON')}.")
+    elif args.upper() in ("ON", "OFF"):
+        ENVIRONMENT_VARS["ECHO"] = args.upper()
     else:
         print(args)
 
-# ========== ARCHIVE AND COMPRESSION ==========
 
-def cmd_compact(args=""):
-    """Display or alter file compression (simulation)"""
-    if not args:
-        print(f"Compression is not supported for: {CURRENT_DIR}")
-    else:
-        filename = args.strip()
-        if os.path.exists(filename):
-            print(f"Compressing: {filename}...")
-            print(f"1 files within 1 directories were processed.")
-        else:
-            print("File not found.")
+@_command("compact", "[file]")
+def cmd_compact(args):
+    """Show compression support."""
+    print("COMPACT is unsupported. No files were compressed.")
 
-# ========== SECURITY COMMANDS ==========
 
-def cmd_cipher(args=""):
-    """Encryption tool simulation"""
-    print("Cipher command simulation.")
-    if "/w" in args:
-        print("Writing random data to unused disk space...")
-        time.sleep(2)
-        print("Data overwrite is complete.")
-    else:
-        print("Use cipher /w to securely delete unused disk space")
+@_command("cipher", "[/W]")
+def cmd_cipher(args):
+    """Show encryption and free-space wipe support."""
+    print("CIPHER is unsupported. No files were encrypted or data overwritten.")
 
-# ========== ADDITIONAL UTILITY COMMANDS ==========
 
-def cmd_where(args=""):
-    """Locate executable files (equivalent to Windows WHERE command)"""
-    if not args:
-        print("WHERE: Missing operand.")
+@_command("where", "command", ("which",))
+def cmd_where(args):
+    """Find an executable using the session's search path."""
+    name = _path(args)
+    match = shutil.which(name, path=ENVIRONMENT_VARS.get("PATH", os.defpath))
+    print(match or f"Could not find executable: {name}")
+
+
+@_command("timeout", "[/T] seconds")
+def cmd_timeout(args):
+    """Wait for a nonnegative number of seconds or until Ctrl+C."""
+    fields = _arguments(args)
+    if fields and fields[0].lower() == "/t":
+        fields.pop(0)
+    if len(fields) != 1 or not fields[0].isdecimal():
+        raise ValueError(cmd_timeout.usage)
+    seconds = int(fields[0])
+    print(f"Waiting for {seconds} seconds. Press Ctrl+C to stop.")
+    time.sleep(seconds)
+
+
+@_command("title", "text")
+def cmd_title(args):
+    """Set the title in compatible interactive terminals."""
+    if not args or not args.isprintable():
+        raise ValueError("Use a printable title.")
+    if not sys.stdout.isatty():
+        print("TITLE requires an interactive terminal.")
         return
+    print(f"\033]0;{args}\007", end="", flush=True)
 
-    command = args.strip()
 
-    # Check current directory first
-    if os.path.isfile(os.path.join(CURRENT_DIR, command)):
-        print(os.path.join(CURRENT_DIR, command))
-        return
-
-    # Check PATH directories
-    path_dirs = ENVIRONMENT_VARS.get('PATH', '').split(os.pathsep)
-    found = False
-
-    for directory in path_dirs:
-        if directory:
-            for ext in ['', '.exe', '.com', '.bat', '.cmd']:
-                full_path = os.path.join(directory, command + ext)
-                if os.path.isfile(full_path):
-                    print(full_path)
-                    found = True
-
-    if not found:
-        print(f"INFO: Could not find: '{command}'.")
-
-def cmd_timeout(args=""):
-    """Timeout utility (equivalent to Windows TIMEOUT command)"""
+@_command("color", "[BG]")
+def cmd_color(args):
+    """Use two hex digits for background and text, e.g. COLOR 0A. Omit to reset."""
+    global CURRENT_COLOR
     if not args:
-        print("The syntax of the command is incorrect.")
+        CURRENT_COLOR = COLOR_CODES["default"]
         return
+    if not re.fullmatch("[0-9A-Fa-f]{2}", args) or args[0].lower() == args[1].lower():
+        raise ValueError("Use two different hexadecimal digits, for example 0A.")
+    if not COLOR_CODES["default"]:
+        print("Prompt colors are disabled.")
+        return
+    # CMD uses BGR order for low bits, ANSI uses RGB.
+    palette = (0, 4, 2, 6, 1, 5, 3, 7)
+    background, foreground = (int(digit, 16) for digit in args)
+    bg = (100 if background >= 8 else 40) + palette[background % 8]
+    fg = (90 if foreground >= 8 else 30) + palette[foreground % 8]
+    CURRENT_COLOR = f"\033[{bg};{fg}m"
 
-    try:
-        timeout_value = int(args.strip())
-        print(f"Waiting for {timeout_value} seconds, press a key to continue ...")
-        time.sleep(timeout_value)
-        print()
-    except ValueError:
-        print("The syntax of the command is incorrect.")
 
-def cmd_title(args=""):
-    """Set window title (equivalent to Windows TITLE command)"""
+@_command("help", "[command]")
+def cmd_help(args):
+    """List built-ins or show one command's syntax and aliases."""
     if args:
-        print(f"{COLOR_CODES['cyan']}Window title set to: {args.strip()}{COLOR_CODES['default']}")
-        # Note: Actual window title change would require additional terminal escape sequences
-    else:
-        print("Sets the window title for a command prompt window.")
-
-def cmd_color(args=""):
-    """Change terminal colors (equivalent to Windows COLOR command)"""
-    if not args:
-        print("Sets the default console foreground and background colors.")
-        print("COLOR [attr]")
-        print("  attr        Specifies color attribute of console output.")
-        print()
-        print("Color attributes are specified by TWO hex digits -- the first")
-        print("corresponds to the background; the second the foreground.")
+        key = args.lower()
+        key = ALIASES.get(key, key)
+        if key not in COMMANDS:
+            print(f"No help available for: {args}")
+            return
+        handler = COMMANDS[key]
+        print(handler.usage)
+        print(handler.__doc__ or "")
+        aliases = [alias for alias, name in ALIASES.items() if name == key]
+        if aliases:
+            print("Aliases: " + ", ".join(aliases))
         return
+    print("TerminalX commands\n")
+    for handler in COMMANDS.values():
+        print(f"  {handler.usage:<33} {handler.__doc__ or ''}")
+    print('\nUse HELP command for aliases. Put paths with spaces in double quotes.')
 
-    color_map = {
-        '0': 'black', '1': 'blue', '2': 'green', '3': 'cyan',
-        '4': 'red', '5': 'magenta', '6': 'yellow', '7': 'white',
-        '8': 'bright_black', '9': 'bright_blue', 'A': 'bright_green',
-        'B': 'bright_cyan', 'C': 'bright_red', 'D': 'bright_magenta',
-        'E': 'bright_yellow', 'F': 'bright_white'
-    }
 
-    color_code = args.strip().upper()
-    if len(color_code) == 2:
-        bg_color = color_map.get(color_code[0], 'default')
-        fg_color = color_map.get(color_code[1], 'default')
-        print(f"{COLOR_CODES['green']}Color changed to background: {bg_color}, foreground: {fg_color}{COLOR_CODES['default']}")
-    else:
-        print("Invalid color specification.")
+@_command("clear", aliases=("cls",))
+def cmd_clear(args):
+    """Clear the interactive screen."""
+    # Only fixed commands are sent to the shell, never user input.
+    os.system("cls" if os.name == "nt" else "test -t 1 && clear")
 
-# ========== HELP SYSTEM ==========
 
-def cmd_help(args=""):
-    """Display help information (equivalent to Windows HELP command)"""
-    if args:
-        command = args.strip().lower()
-        # Show help for specific command
-        help_texts = {
-            'dir': 'Displays a list of files and subdirectories in a directory.',
-            'cd': 'Displays the name of or changes the current directory.',
-            'copy': 'Copies one or more files to another location.',
-            'del': 'Deletes one or more files.',
-            'md': 'Creates a directory.',
-            'rd': 'Removes a directory.',
-            'type': 'Displays the contents of a text file.',
-            'ping': 'Sends ICMP echo requests to network hosts.',
-            'ipconfig': 'Displays network interface configuration.',
-            'netstat': 'Displays network connections and statistics.',
-            'tasklist': 'Displays currently running processes.',
-            'taskkill': 'Terminates running processes.',
-            'set': 'Displays, sets, or removes environment variables.',
-            'echo': 'Displays messages or toggles command echoing.',
-            'findstr': 'Searches for strings in files.',
-            'sort': 'Sorts input and writes results to output.',
-            'tree': 'Displays directory structure graphically.',
-            'attrib': 'Displays or changes file attributes.',
-            'where': 'Displays the location of executable files.',
-            'timeout': 'Pauses the command processor for specified seconds.',
-            'title': 'Sets the window title.',
-            'color': 'Sets default console foreground and background colors.',
-            'ver': 'Displays the version number.',
-            'date': 'Displays or sets the date.',
-            'time': 'Displays or sets the system time.',
-            'hostname': 'Displays the computer name.',
-            'whoami': 'Displays the current username.'
-        }
-
-        help_text = help_texts.get(command, f"No help available for: '{command}'")
-        print(help_text)
-        return
-
-    # Main help menu
-    help_text = f"""
-{COLOR_CODES['bright_cyan']}=== TerminalX Help ==={COLOR_CODES['default']}
-
-{COLOR_CODES['yellow']}File & Directory Commands:{COLOR_CODES['default']}
-  DIR [drive:][path][filename] - List directory contents
-  CD [/D] [drive:][path]       - Change directory
-  MD [drive:]path              - Create directory
-  RD [/S] [drive:]path         - Remove directory
-  COPY source destination      - Copy files
-  MOVE source destination      - Move/rename files
-  DEL [/P] [/S] filename       - Delete files
-  REN oldname newname          - Rename files
-  TYPE filename                - Display file contents
-  MORE filename                - Display file contents page by page
-  TREE [drive:][path] [/F]     - Display directory tree
-  ATTRIB [filename]            - Display/change file attributes
-
-{COLOR_CODES['yellow']}System Information:{COLOR_CODES['default']}
-  VER                          - Display version information
-  SYSTEMINFO                   - Display comprehensive system info
-  HOSTNAME                     - Display computer name
-  WHOAMI                       - Display current username
-  DATE                         - Display current date
-  TIME                         - Display current time
-
-{COLOR_CODES['yellow']}Network Commands:{COLOR_CODES['default']}
-  PING [-t] [-n count] host    - Send ICMP echo requests
-  IPCONFIG [/all]              - Display network configuration
-  NETSTAT [-a] [-n] [-r]       - Display network statistics
-  NSLOOKUP [hostname]          - DNS lookup utility
-
-{COLOR_CODES['yellow']}Process Management:{COLOR_CODES['default']}
-  TASKLIST [/FI filter]        - Display running processes
-  TASKKILL /PID pid | /IM name - Terminate processes
-
-{COLOR_CODES['yellow']}Text Processing:{COLOR_CODES['default']}
-  FINDSTR [/I] string filename - Search for strings in files
-  SORT filename                - Sort file contents
-  FC file1 file2               - Compare files
-
-{COLOR_CODES['yellow']}Environment:{COLOR_CODES['default']}
-  SET [variable=[string]]      - Display/set environment variables
-  PATH [drive:]path            - Display/set search path
-  ECHO [message]               - Display message or toggle echo
-
-{COLOR_CODES['yellow']}System Utilities:{COLOR_CODES['default']}
-  WHERE filename               - Locate executable files
-  TIMEOUT /T seconds           - Pause for specified time
-  TITLE [string]               - Set window title
-  COLOR [attr]                 - Set console colors
-  CLS                          - Clear screen
-
-{COLOR_CODES['yellow']}Archives & Security:{COLOR_CODES['default']}
-  COMPACT [filename]           - Display/alter file compression
-  CIPHER [/w]                  - Encryption utility
-
-{COLOR_CODES['yellow']}Additional Commands:{COLOR_CODES['default']}
-  HELP [command]               - Display help information
-  EXIT                         - Exit TerminalX
-  QUIT                         - Exit TerminalX
-
-{COLOR_CODES['green']}Note: Most standard CMD commands are supported. For detailed help on any command,
-type: HELP [command name]{COLOR_CODES['default']}
-"""
-    print(help_text)
-
-def cmd_clear():
-    """Clear the screen (equivalent to Windows CLS command)"""
-    os.system('cls' if os.name == 'nt' else 'clear')
-
-def cmd_quit(args=""):
-    """Exit TerminalX"""
-    print(f"{COLOR_CODES['green']}Thank you for using TerminalX!{COLOR_CODES['default']}")
-    time.sleep(0.5)
+@_command("quit", aliases=("exit", "logout"))
+def cmd_quit(args):
+    """Exit TerminalX."""
+    print("Thank you for using TerminalX!")
     return True
 
-# ========== MAIN TERMINAL LOOP ==========
+
+def _run_external_command(command_line):
+    """Let Windows parse its native command line. On POSIX pass an argv list."""
+    if not command_line.strip():
+        return
+    try:
+        command = command_line if os.name == "nt" else shlex.split(command_line)
+        subprocess.run(command, shell=False, check=False)
+    except ValueError as exc:
+        print(f"Invalid command syntax: {exc}")
+    except FileNotFoundError as exc:
+        print(f"Command not found: {exc.filename or command_line.split()[0]}")
+    except OSError as exc:
+        print(f"Command failed: {exc}")
+
+
+def execute_line(line):
+    """Dispatch one line. Only QUIT and its aliases return True."""
+    parts = line.split(maxsplit=1)
+    if not parts:
+        return False
+    name = parts[0].lower()
+    handler = COMMANDS.get(ALIASES.get(name, name))
+    if handler is None:
+        _run_external_command(line)
+        return False
+    return handler(parts[1] if len(parts) > 1 else "") is True
+
 
 def main():
-    """Main terminal loop"""
-    global COMMAND_HISTORY, CURRENT_DIR
+    """Run the TerminalX prompt."""
+    global CURRENT_DIR
     cmd_clear()
     show_banner()
-
-    # Command dictionary for faster lookup
-    commands = {
-        'dir': cmd_dir,
-        'cd': cmd_cd,
-        'md': cmd_md,
-        'mkdir': cmd_md,
-        'rd': cmd_rd,
-        'rmdir': cmd_rd,
-        'copy': cmd_copy,
-        'move': cmd_move,
-        'del': cmd_del,
-        'delete': cmd_del,
-        'ren': cmd_ren,
-        'rename': cmd_ren,
-        'type': cmd_type,
-        'more': cmd_more,
-        'ver': cmd_ver,
-        'version': cmd_ver,
-        'systeminfo': cmd_systeminfo,
-        'hostname': cmd_hostname,
-        'ipconfig': cmd_ipconfig,
-        'whoami': cmd_whoami,
-        'date': cmd_date,
-        'time': cmd_time,
-        'tasklist': cmd_tasklist,
-        'taskkill': cmd_taskkill,
-        'ping': cmd_ping,
-        'netstat': cmd_netstat,
-        'nslookup': cmd_nslookup,
-        'findstr': cmd_findstr,
-        'find': cmd_findstr,
-        'sort': cmd_sort,
-        'fc': cmd_fc,
-        'tree': cmd_tree,
-        'attrib': cmd_attrib,
-        'compact': cmd_compact,
-        'cipher': cmd_cipher,
-        'set': cmd_set,
-        'path': cmd_path,
-        'echo': cmd_echo,
-        'where': cmd_where,
-        'timeout': cmd_timeout,
-        'title': cmd_title,
-        'color': cmd_color,
-        'help': cmd_help,
-        'cls': cmd_clear,
-        'clear': cmd_clear,
-        'exit': cmd_quit,
-        'quit': cmd_quit,
-        'diskpart': cmd_diskpart
-    }
-
     while True:
         try:
-            # Update current directory in case it changed
-            CURRENT_DIR = os.getcwd()
-
-            # Create CMD-style prompt
-            drive = os.path.splitdrive(CURRENT_DIR)[0]
-            if not drive:
-                drive = "~"
-
-            prompt = f"{CURRENT_COLOR}{drive}{CURRENT_DIR[len(drive):]}>{COLOR_CODES['default']}"
-
-            user_input = input(prompt).strip()
-
-            if not user_input:
+            # A directory removed by another program must not trap the prompt.
+            try:
+                CURRENT_DIR = os.getcwd()
+            except FileNotFoundError:
+                CURRENT_DIR = os.path.expanduser("~")
+                os.chdir(CURRENT_DIR)
+            prompt = f"{CURRENT_COLOR}{CURRENT_DIR}>{COLOR_CODES['default']}"
+            line = input(prompt).strip()
+            if not line:
                 continue
-
-            # Add to history
-            COMMAND_HISTORY.append(user_input)
-
-            # Parse command and arguments
-            parts = user_input.split(' ', 1)
-            command = parts[0].lower()
-            args = parts[1] if len(parts) > 1 else ""
-
-            # Handle aliases
-            command = ALIASES.get(command, command)
-
-            # Execute command
-            if command in commands:
-                result = commands[command](args)
-                if result is True:  # Exit command
-                    break
-            else:
-                # Try to execute as system command
-                try:
-                    _run_external_command(user_input)
-                except Exception as e:
-                    print(f"{COLOR_CODES['red']}'{command}' is not recognized as an internal or external command,")
-                    print(f"operable program or batch file.{COLOR_CODES['default']}")
-
+            COMMAND_HISTORY.append(line)
+            if execute_line(line):
+                break
         except KeyboardInterrupt:
-            print(f"^C")
-            continue
+            print("^C")
         except EOFError:
-            print(f"\n{COLOR_CODES['green']}Thank you for using TerminalX!{COLOR_CODES['default']}")
+            print("\nThank you for using TerminalX!")
             break
-        except Exception as e:
-            print(f"{COLOR_CODES['red']}Error: {e}{COLOR_CODES['default']}")
+        except OSError as exc:
+            print(f"TerminalX: {exc}")
+            break
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()
-
