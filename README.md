@@ -1,6 +1,6 @@
 # TerminalX
 
-> A Python terminal environment inspired by Windows CMD, with cross-platform aliases, built-in system tools, and a fallback path for external commands.
+A Python terminal environment inspired by Windows CMD, with cross-platform aliases, built-in system tools, and a fallback path for external commands.
 
 ## What it is
 
