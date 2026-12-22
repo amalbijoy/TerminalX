@@ -84,7 +84,21 @@ python TerminalX.py
 
 A direct script launch can still work with reduced functionality when optional system information/process features are unavailable.
 
+## Examples
 
+Start TerminalX in the project root and try these commands one at a time.
+
+```text
+dir
+cd tests
+ls
+grep "def test_" test_terminalx.py
+cd ..
+help tasklist
+exit
+```
+
+`ls` lists the same files as `dir`. The `grep` alias calls `findstr` and prints each matching test definition with its filename and line number.
 
 ## Testing
 
