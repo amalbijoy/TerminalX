@@ -77,17 +77,7 @@ python TerminalX.py
 
 A direct script launch can still work with reduced functionality when optional system information/process features are unavailable.
 
-## Examples
 
-```text
-C:\> dir
-C:\> cd Documents
-C:\> ping example.com
-C:\> tasklist
-C:\> help tasklist
-C:\> ls
-C:\> grep "error" log.txt
-```
 
 ## Testing
 
