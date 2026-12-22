@@ -1,16 +1,23 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=3.12,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "terminalx"
-version = "1.1.0"
+dynamic = ["version"]
 description = "A cross-platform terminal environment inspired by Windows CMD."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "GPL-3.0-only" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 authors = [{ name = "Amal Bijoy" }]
 dependencies = ["psutil>=5.9"]
 
 [project.scripts]
 terminalx = "TerminalX:main"
+
+[tool.flit.module]
+name = "TerminalX"
+
+[tool.flit.sdist]
+include = ["tests/*.py"]
