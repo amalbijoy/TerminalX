@@ -6,7 +6,7 @@ A Python terminal environment inspired by Windows CMD, with cross-platform alias
 
 TerminalX is a single-file terminal application that provides a collection of Windows-style commands and familiar Unix aliases from one prompt.
 
-It is **not** a drop-in replacement for Windows CMD, Bash, or PowerShell. Some commands depend on the host operating system, installed utilities, and available permissions.
+TerminalX implements a subset of CMD. Some commands depend on the host operating system, installed utilities, and available permissions.
 
 ## Features
 
@@ -18,7 +18,10 @@ It is **not** a drop-in replacement for Windows CMD, Bash, or PowerShell. Some c
 - Process management: `TASKLIST`, `TASKKILL`
 - Text and comparison tools: `FINDSTR`, `SORT`, `FC`, `TREE`, `ATTRIB`
 - Environment and shell utilities: `SET`, `PATH`, `ECHO`, `WHERE`, `TIMEOUT`, `TITLE`, `COLOR`, `CLS`
-- Additional utilities: `COMPACT`, `CIPHER`, `HELP`, `EXIT`
+- Text and file shortcuts: `HEAD`, `TAIL`, `TOUCH`
+- Session controls: `HELP`, `EXIT`, `QUIT`
+
+Run `help` to see the current command list or `help grep` to see a command’s syntax and aliases. `diskpart` only reports filesystem usage. `compact` and `cipher` report that compression, encryption and free-space wiping are unsupported.
 
 ### Unix-style aliases
 
@@ -36,9 +39,13 @@ kill  → taskkill
 which → where
 ```
 
+### Paths and text searches
+
+Use double quotes around file paths or search phrases that contain spaces. Built-in commands preserve Windows backslashes. For example, `findstr "hello world" "app log.txt"` prints each matching line and its number. Searches ignore case.
+
 ### External command fallback
 
-Commands that are not built in are passed to the operating system through Python's subprocess API rather than a shell. This still means external programs execute with the privileges of the current user.
+TerminalX starts external programs directly with the current user’s permissions. The `set` and `path` commands update the environment inherited by those programs for this session.
 
 ### Interface
 
@@ -81,23 +88,25 @@ A direct script launch can still work with reduced functionality when optional s
 
 ## Testing
 
-Basic automated tests are included for aliases, version output, directory listing, and help output.
+Run the tests from the repository root. The suite covers command dispatch, path handling, text searches, file operations and platform-specific behavior. It uses temporary directories and mocks for destructive operations.
 
 ```bash
-python -m unittest discover -s tests
+python -m unittest discover -s tests -v
 ```
 
-The repository also contains a GitHub Actions workflow for the Python checks.
+GitHub Actions runs the tests on Linux, Windows and macOS. It also starts the installed `terminalx` command outside the checkout.
 
 ## Platform notes
 
 TerminalX contains platform-specific behavior for commands such as process inspection, network configuration, console colors, and screen clearing. Results therefore vary between Windows, Linux, and macOS.
 
-Argument parsing is intentionally lightweight and is not a full shell parser, so advanced quoting, pipelines, redirection, and shell scripting are outside the current scope.
+Pipelines, redirection and shell scripts are outside the built-in command syntax. Prompt colors and window titles depend on terminal support.
 
 ## Safety
 
-TerminalX includes commands that can modify files, terminate processes, and execute external programs. Use it with the same care you would use with the underlying operating system tools. It is not a sandbox.
+`rd` and `rmdir` remove only empty directories. They reject recursive deletion. `del` and `rm` can permanently remove multiple files when given an unquoted wildcard pattern. Check the current directory and targets first.
+
+External commands can modify files or terminate processes with your account’s permissions. Run only commands you trust.
 
 ## License
 
