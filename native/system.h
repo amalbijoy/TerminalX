@@ -26,13 +26,21 @@ static void date_time(bool date) {
 #ifdef _WIN32
     SYSTEMTIME now;
     GetLocalTime(&now);
-    t.tv_sec = time(NULL);
     t.tv_nsec = (long)now.wMilliseconds * 1000000;
+    struct tm win_local = {0};
+    win_local.tm_sec = now.wSecond;
+    win_local.tm_min = now.wMinute;
+    win_local.tm_hour = now.wHour;
+    win_local.tm_mday = now.wDay;
+    win_local.tm_mon = now.wMonth - 1;
+    win_local.tm_year = now.wYear - 1900;
+    win_local.tm_wday = now.wDayOfWeek;
+    struct tm *local = &win_local;
 #else
     if (clock_gettime(CLOCK_REALTIME, &t)) { error_msg(strerror(errno)); return; }
-#endif
     struct tm *local = localtime(&t.tv_sec);
     if (!local) { error_msg("Unable to read local time."); return; }
+#endif
     char text[80];
     if (date) {
         strftime(text, sizeof(text), "%a %m/%d/%Y", local);
@@ -90,9 +98,13 @@ static void system_info(bool full) {
         FILE *mem = fopen("/proc/meminfo", "r");
         if (mem) {
             char line[200];
-            unsigned long kb;
-            while (fgets(line, sizeof(line), mem))
-                if (sscanf(line, "MemAvailable: %lu", &kb) == 1) available = (double)kb * 1024;
+            unsigned long long kb;
+            while (fgets(line, sizeof(line), mem)) {
+                if (sscanf(line, "MemAvailable: %llu", &kb) == 1) {
+                    available = (double)kb * 1024;
+                    break;
+                }
+            }
             fclose(mem);
         }
 #endif
@@ -229,7 +241,9 @@ static void list_processes(ProcessQuery *query) {
             fp = fopen(path, "r");
             if (fp) {
                 long long pages;
-                if (fscanf(fp, "%*s %lld", &pages) == 1) rss = pages * sysconf(_SC_PAGESIZE);
+                long page_size = sysconf(_SC_PAGESIZE);
+                if (fscanf(fp, "%*s %lld", &pages) == 1 && pages >= 0 && page_size > 0)
+                    rss = pages * page_size;
                 fclose(fp);
             }
         }
