@@ -28,6 +28,14 @@ class NativeParity(unittest.TestCase):
         libs = ["-lws2_32", "-liphlpapi", "-lpsapi"] if WINDOWS else []
         subprocess.run([cc, *flags, str(ROOT / "TerminalX.c"), "-o", str(cls.binary), *libs],
                        check=True, timeout=90)
+        if WINDOWS:
+            # Use real executables for CreateProcess without contacting a live host.
+            stub = cls.binary.with_name("fixture.c")
+            stub.write_text('#include <stdio.h>\nint main(int n, char **args) {\n'
+                            '    for (int i=1; i<n; i++) printf("arg <%s>\\n", args[i]);\n'
+                            '    return 0;\n}\n', encoding="ascii")
+            subprocess.run([cc, *flags, str(stub), "-o", str(stub.with_suffix(".exe"))],
+                           check=True, timeout=30)
         cls.editions = [[sys.executable, str(ROOT / "TerminalX.py")], [str(cls.binary)]]
 
     def run_both(self, lines, files=None, directories=(), eof=False, strict=True, setup=None):
@@ -104,6 +112,7 @@ class NativeParity(unittest.TestCase):
         output, _ = self.run_both(lines)[0]
         self.assertIn(text, output)
         self.assertNotIn("\033", output)
+        self.assertNotIn("\x0c", output)
         self.assertIn("ECHO is OFF.", output)
         self.assertIn("done", output)
 
@@ -195,11 +204,13 @@ class NativeParity(unittest.TestCase):
                 continue
             self.assertRegex(out, r"  mask [\da-fA-F:.]+")
 
-    @unittest.skipIf(WINDOWS, "Uses a POSIX fixture executable")
     def test_host_utilities_receive_separate_arguments(self):
         # Stub both tools. Do not send packets or inspect live connections.
         def fixtures(root):
             for name in ("ping", "netstat"):
+                if WINDOWS:
+                    shutil.copyfile(self.binary.with_name("fixture.exe"), root / (name + ".exe"))
+                    continue
                 path = root / name
                 path.write_text('#!/bin/sh\nprintf "arg <%s>\\n" "$@"\n', encoding="utf-8")
                 path.chmod(0o700)
