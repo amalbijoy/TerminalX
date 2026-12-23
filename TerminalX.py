@@ -25,7 +25,6 @@ except ImportError:  # Running the source directly without optional process tool
     psutil = None
     ProcessError = OSError
 
-
 __version__ = "1.1.0"
 
 COLOR_CODES = {
@@ -47,7 +46,6 @@ COMMAND_HISTORY = []
 ENVIRONMENT_VARS = os.environ
 COMMANDS = {}
 ALIASES = {}
-
 
 def _command(name, usage="", aliases=()):
     """Register a built-in and keep its aliases, usage and help together."""
