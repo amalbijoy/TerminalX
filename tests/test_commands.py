@@ -1,4 +1,4 @@
-"""Exercise the command loop without contacting a network or signalling a process."""
+"""This exercises the command loop without contacting a network or signalling a process."""
 
 import contextlib
 import io
@@ -13,13 +13,11 @@ from unittest.mock import Mock, call, patch
 
 import TerminalX as tx
 
-
 def capture(function, *args):
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         function(*args)
     return output.getvalue()
-
 
 class PromptTests(unittest.TestCase):
     def test_every_command_and_alias_has_help(self):
@@ -114,7 +112,6 @@ class PromptTests(unittest.TestCase):
         for error in [FileNotFoundError(), PermissionError("no access")]:
             with patch("subprocess.run", side_effect=error):
                 self.assertIn("Command", capture(tx.execute_line, "missing-program"))
-
 
 class PlatformTests(unittest.TestCase):
     def test_ping_count_and_position_on_windows_and_linux(self):
