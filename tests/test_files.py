@@ -10,7 +10,6 @@ from unittest.mock import call, patch
 
 import TerminalX as tx
 
-
 class FileCommands(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -140,7 +139,6 @@ class FileCommands(unittest.TestCase):
         output = self.run_line("tree")
         self.assertEqual(1, output.count("example"))
         self.assertEqual(1, output.count("back"))
-
 
 if __name__ == "__main__":
     unittest.main()
