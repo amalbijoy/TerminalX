@@ -296,9 +296,9 @@ def cmd_tasklist(args):
     print(f"{'Image Name':<25} {'PID':<8} {'Memory Usage':>15}")
     for proc in psutil.process_iter(["pid", "name", "memory_info"]):
         info = proc.info
-        memory = info["memory_info"]
+        memory = info.get("memory_info")
         usage = f"{memory.rss // 2**20} MiB" if memory else "Unknown"
-        print(f"{info['name'] or 'Unknown':<25} {info['pid']:<8} {usage:>15}")
+        print(f"{info.get('name') or 'Unknown':<25} {info.get('pid', '?'):<8} {usage:>15}")
 
 @_command("taskkill", "[/F] (/PID id | /IM name)", ("kill",))
 def cmd_taskkill(args):
@@ -366,7 +366,7 @@ def cmd_ipconfig(args):
                 mask = f"  mask {entry.netmask}" if args and entry.netmask else ""
                 print(f"{name}: {entry.address}{mask}")
 
-@_command("ping", "[-t | -n count] host")
+@_command("ping", "[-t | -n count | -c count] host")
 def cmd_ping(args):
     """Ping one host. Use Ctrl+C to stop continuous mode."""
     parts = deque(_arguments(args))
@@ -376,9 +376,9 @@ def cmd_ping(args):
         token = parts.popleft()
         if token.lower() == "-t" and count is None and not continuous:
             continuous = True
-        elif token.lower() == "-n" and count is None and not continuous:
+        elif token.lower() in ("-n", "-c") and count is None and not continuous:
             if not parts or not parts[0].isdecimal() or int(parts[0]) <= 0:
-                raise ValueError("Expected a positive count after -n.")
+                raise ValueError(f"Expected a positive count after {token}.")
             count = int(parts.popleft())
         elif host is None and re.fullmatch(r"[a-zA-Z0-9:][a-zA-Z0-9.:-]*", token):
             host = token
@@ -512,7 +512,11 @@ def cmd_diskpart(args):
     """Inspect current volume usage in a read-only prompt."""
     print("Read-only mode. LIST VOLUME shows the current filesystem. Use EXIT to return.")
     while True:
-        choice = input("DISKPART> ").strip().lower()
+        try:
+            choice = input("DISKPART> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
         if choice == "exit":
             return
         if choice in ("list disk", "list volume"):
@@ -533,6 +537,7 @@ def cmd_set(args):
     if not key:
         raise ValueError("Missing variable name.")
     if equals:
+        value = value.strip()
         if value:
             ENVIRONMENT_VARS[key] = value
         else:
@@ -578,10 +583,12 @@ def cmd_where(args):
     match = shutil.which(name, path=ENVIRONMENT_VARS.get("PATH", os.defpath))
     print(match or f"Could not find executable: {name}")
 
-@_command("timeout", "[/T] seconds")
+@_command("timeout", "[/T] seconds [/NOBREAK]")
 def cmd_timeout(args):
     """Wait for a nonnegative number of seconds or until Ctrl+C."""
     fields = _arguments(args)
+    if fields and fields[-1].lower() == "/nobreak":
+        fields.pop()
     if fields and fields[0].lower() == "/t":
         fields.pop(0)
     if len(fields) != 1 or not fields[0].isdecimal():
@@ -678,6 +685,17 @@ def execute_line(line):
         return False
     return handler(parts[1] if len(parts) > 1 else "") is True
 
+def _prompt_directory(path):
+    """Shorten the home directory only when it is a complete path component."""
+    if os.path.splitdrive(path)[0]:
+        return path
+    home = os.path.expanduser("~")
+    if path == home:
+        return "~"
+    if path.startswith(home + os.sep):
+        return "~" + path[len(home):]
+    return path
+
 def main():
     """Run the TerminalX prompt."""
     global CURRENT_DIR
@@ -691,7 +709,8 @@ def main():
             except FileNotFoundError:
                 CURRENT_DIR = os.path.expanduser("~")
                 os.chdir(CURRENT_DIR)
-            prompt = f"{CURRENT_COLOR}{CURRENT_DIR}>{COLOR_CODES['default']}"
+            display_dir = _prompt_directory(CURRENT_DIR) if sys.stdin.isatty() else CURRENT_DIR
+            prompt = f"{CURRENT_COLOR}{display_dir}>{COLOR_CODES['default']}"
             line = input(prompt).strip()
             if not line:
                 continue

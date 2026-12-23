@@ -31,6 +31,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - name: Compile and run the C edition
+        if: matrix.python == '3.12'
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror TerminalX.c -o "$RUNNER_TEMP/terminalx-c"
+          printf 'echo smoke-test-ok\nexit\n' | "$RUNNER_TEMP/terminalx-c" > "$RUNNER_TEMP/c-session.txt"
+          grep -F 'smoke-test-ok' "$RUNNER_TEMP/c-session.txt"
+          grep -F 'Thank you for using TerminalX' "$RUNNER_TEMP/c-session.txt"
       - name: Install the package
         run: python -m pip install .
       - name: Run unit tests

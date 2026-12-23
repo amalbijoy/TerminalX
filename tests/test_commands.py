@@ -42,6 +42,18 @@ class PromptTests(unittest.TestCase):
         self.assertIn("Thank you", output)
         external.assert_not_called()
 
+    def test_prompt_abbreviates_home_only_on_a_path_boundary(self):
+        home = os.path.join(os.sep, "home", "example")
+        with patch("os.path.expanduser", return_value=home):
+            self.assertEqual(tx._prompt_directory(home), "~")
+            self.assertEqual(tx._prompt_directory(os.path.join(home, "docs")), os.path.join("~", "docs"))
+            self.assertEqual(tx._prompt_directory(home + "2"), home + "2")
+
+    def test_disk_prompt_handles_cancel_and_end_of_input(self):
+        for signal in (KeyboardInterrupt, EOFError):
+            with patch("builtins.input", side_effect=signal):
+                self.assertIn("Read-only", capture(tx.cmd_diskpart))
+
     def test_never_requires_hostname_resolution_at_startup(self):
         source = Path(tx.__file__).resolve()
         script = (
@@ -72,9 +84,9 @@ class PromptTests(unittest.TestCase):
 
     def test_timeout_forms(self):
         with patch("time.sleep") as sleep:
-            for line in ("timeout /T 2", "timeout 0", "timeout -1", "timeout /T"):
+            for line in ("timeout /T 2", "timeout 0", "timeout /T 3 /NOBREAK", "timeout -1", "timeout /T"):
                 capture(tx.execute_line, line)
-            self.assertEqual(sleep.call_args_list, [call(2), call(0)])
+            self.assertEqual(sleep.call_args_list, [call(2), call(0), call(3)])
 
     def test_color_and_title_validation(self):
         with patch.object(tx, "CURRENT_COLOR", ""), \
@@ -116,7 +128,7 @@ class PromptTests(unittest.TestCase):
 class PlatformTests(unittest.TestCase):
     def test_ping_count_and_position_on_windows_and_linux(self):
         for system, flag in [("Windows", "-n"), ("Linux", "-c")]:
-            for args in ("-n 3 test-tool.example", "test-tool.example -n 3"):
+            for args in ("-n 3 test-tool.example", "test-tool.example -n 3", "-c 3 test-tool.example"):
                 with self.subTest(system=system, args=args), \
                         patch("platform.system", return_value=system), \
                         patch("subprocess.run") as run:
@@ -127,7 +139,7 @@ class PlatformTests(unittest.TestCase):
 
     def test_ping_rejects_invalid_or_ambiguous_arguments(self):
         with patch("subprocess.run") as run:
-            for args in ["-n", "-n 0 host", "-t -n 1 host", "-bad", "one two", ""]:
+            for args in ["-n", "-n 0 host", "-c", "-c -1 host", "-t -n 1 host", "-bad", "one two", ""]:
                 self.assertIn("PING:", capture(tx.cmd_ping, args))
             run.assert_not_called()
 
@@ -156,7 +168,8 @@ class PlatformTests(unittest.TestCase):
     def test_restricted_process_information(self):
         with patch.object(tx, "psutil") as stub:
             stub.process_iter.return_value = [
-                SimpleNamespace(info={"pid": 123, "name": None, "memory_info": None})
+                SimpleNamespace(info={"pid": 123, "name": None, "memory_info": None}),
+                SimpleNamespace(info={"pid": 456}),
             ]
             self.assertIn("Unknown", capture(tx.cmd_tasklist))
 
