@@ -34,13 +34,21 @@ class PromptTests(unittest.TestCase):
                 patch.object(tx, "COMMAND_HISTORY", []), \
                 patch.object(tx, "_run_external_command") as external, \
                 patch("os.system") as clear:
-            output = capture(tx.main)
+            console = io.StringIO()
+            with contextlib.redirect_stdout(console), patch.object(console, "isatty", return_value=True):
+                tx.main()
+            output = console.getvalue()
         self.assertEqual(clear.call_count, 3)
         self.assertIn(os.getcwd(), read.call_args_list[0][0][0])
         self.assertNotIn("Error:", output)
         self.assertIn("hello", output)
         self.assertIn("Thank you", output)
         external.assert_not_called()
+
+    def test_clear_never_writes_to_a_pipe(self):
+        with patch("os.system") as clear:
+            self.assertEqual(capture(tx.cmd_clear), "")
+            clear.assert_not_called()
 
     def test_prompt_abbreviates_home_only_on_a_path_boundary(self):
         home = os.path.join(os.sep, "home", "example")
