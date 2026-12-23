@@ -132,7 +132,6 @@ def cmd_dir(args):
     print(f"{files:>15} File(s) {total:>15,} bytes")
     print(f"{directories:>15} Dir(s)")
 
-
 @_command("cd", "[/D] [path]", ("pwd",))
 def cmd_cd(args):
     """Show or change the working directory."""
@@ -148,13 +147,11 @@ def cmd_cd(args):
     os.chdir(path)
     CURRENT_DIR = os.getcwd()
 
-
 @_command("md", "path", ("mkdir",))
 def cmd_md(args):
     """Create a directory and any missing parents."""
     os.makedirs(_path(args), exist_ok=True)
     print("Directory created successfully.")
-
 
 @_command("rd", "path", ("rmdir",))
 def cmd_rd(args):
@@ -164,7 +161,6 @@ def cmd_rd(args):
     os.rmdir(_path(args))
     print("Directory removed successfully.")
 
-
 @_command("copy", "source destination", ("cp",))
 def cmd_copy(args):
     """Copy a file to another file or directory."""
@@ -172,14 +168,12 @@ def cmd_copy(args):
     shutil.copy2(source, destination)
     print("1 file copied.")
 
-
 @_command("move", "source destination", ("mv",))
 def cmd_move(args):
     """Move a file or directory."""
     source, destination = _pair(args)
     shutil.move(source, destination)
     print("Move completed.")
-
 
 @_command("ren", "source newname", ("rename",))
 def cmd_ren(args):
@@ -191,7 +185,6 @@ def cmd_ren(args):
         raise FileExistsError(f"Destination already exists: {name}")
     os.rename(source, name)
     print("Rename completed.")
-
 
 @_command("del", "filename or pattern", ("delete", "rm"))
 def cmd_del(args):
@@ -220,7 +213,6 @@ def cmd_type(args):
     with open(_path(args), encoding="utf-8") as stream:
         shutil.copyfileobj(stream, sys.stdout)
 
-
 @_command("more", "file")
 def cmd_more(args):
     """Display a text file one page at a time."""
@@ -230,13 +222,11 @@ def cmd_more(args):
                 input("-- More --")
             print(line, end="")
 
-
 @_command("head", "file")
 def cmd_head(args):
     """Print the first ten lines."""
     with open(_path(args), encoding="utf-8") as stream:
         sys.stdout.writelines(islice(stream, 10))
-
 
 @_command("tail", "file")
 def cmd_tail(args):
@@ -244,12 +234,10 @@ def cmd_tail(args):
     with open(_path(args), encoding="utf-8") as stream:
         sys.stdout.writelines(deque(stream, maxlen=10))
 
-
 @_command("touch", "file")
 def cmd_touch(args):
     """Create an empty file or update its modification time."""
     Path(_path(args)).touch()
-
 
 # System and process information
 
@@ -258,7 +246,6 @@ def cmd_ver(args):
     """Show TerminalX and operating system versions."""
     print(f"TerminalX [Version {__version__}]")
     print(f"Based on: {platform.system()} {platform.release()}")
-
 
 @_command("systeminfo")
 def cmd_systeminfo(args):
@@ -277,12 +264,10 @@ def cmd_systeminfo(args):
         print(f"Total physical memory: {memory.total / 2**30:.1f} GiB")
         print(f"Available physical memory: {memory.available / 2**30:.1f} GiB")
 
-
 @_command("hostname")
 def cmd_hostname(args):
     """Display the computer name."""
     print(socket.gethostname())
-
 
 @_command("whoami")
 def cmd_whoami(args):
@@ -290,19 +275,16 @@ def cmd_whoami(args):
     domain = os.environ.get("USERDOMAIN")
     print((domain + "\\" if domain else "") + getpass.getuser())
 
-
 @_command("date")
 def cmd_date(args):
     """Display the current date."""
     print(datetime.now().strftime("The current date is: %a %m/%d/%Y"))
-
 
 @_command("time")
 def cmd_time(args):
     """Display the current time."""
     now = datetime.now()
     print(f"The current time is: {now:%I:%M:%S}.{now.microsecond // 10000:02} {now:%p}")
-
 
 @_command("tasklist", aliases=("ps",))
 def cmd_tasklist(args):
@@ -317,7 +299,6 @@ def cmd_tasklist(args):
         memory = info["memory_info"]
         usage = f"{memory.rss // 2**20} MiB" if memory else "Unknown"
         print(f"{info['name'] or 'Unknown':<25} {info['pid']:<8} {usage:>15}")
-
 
 @_command("taskkill", "[/F] (/PID id | /IM name)", ("kill",))
 def cmd_taskkill(args):
@@ -365,7 +346,6 @@ def cmd_taskkill(args):
         except psutil.Error as exc:
             print(f"TASKKILL: {exc}")
 
-
 # Network utilities
 
 @_command("ipconfig", "[/all]")
@@ -385,7 +365,6 @@ def cmd_ipconfig(args):
             if entry.family in (socket.AF_INET, socket.AF_INET6):
                 mask = f"  mask {entry.netmask}" if args and entry.netmask else ""
                 print(f"{name}: {entry.address}{mask}")
-
 
 @_command("ping", "[-t | -n count] host")
 def cmd_ping(args):
@@ -414,7 +393,6 @@ def cmd_ping(args):
         options = ["-n" if windows else "-c", str(count or 4)]
     subprocess.run(["ping", *options, host], shell=False, check=False)
 
-
 @_command("netstat", "[options]")
 def cmd_netstat(args):
     """Run the host system's netstat with optional arguments."""
@@ -423,11 +401,9 @@ def cmd_netstat(args):
         options = ["-tuln"]
     subprocess.run(["netstat", *options], shell=False, check=False)
 
-
 def _resolve(host):
     results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     return sorted({address[0] for *_, address in results})
-
 
 @_command("nslookup", "[hostname]")
 def cmd_nslookup(args):
@@ -436,7 +412,6 @@ def cmd_nslookup(args):
     if host:
         for address in _resolve(host):
             print(f"{host}: {address}")
-
 
 # Text processing
 
@@ -457,14 +432,12 @@ def cmd_findstr(args):
     if not found:
         print("FINDSTR: No matches found.")
 
-
 @_command("sort", "file")
 def cmd_sort(args):
     """Print lines in sorted order."""
     with open(_path(args), encoding="utf-8") as stream:
         for line in sorted(line.rstrip("\n") for line in stream):
             print(line)
-
 
 @_command("fc", "file1 file2")
 def cmd_fc(args):
@@ -482,7 +455,6 @@ def cmd_fc(args):
     if not different:
         print("FC: no differences encountered.")
 
-
 # Filesystem and environment utilities
 
 def _is_directory(entry):
@@ -493,7 +465,6 @@ def _is_directory(entry):
         attributes = entry.stat(follow_symlinks=False).st_file_attributes
         return not (attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
     return True
-
 
 @_command("tree", "[path]")
 def cmd_tree(args):
@@ -522,7 +493,6 @@ def cmd_tree(args):
             branch = "|-- " if index else "`-- "
             stack.append((os.path.join(path, name), prefix, branch, not leaf))
 
-
 @_command("attrib", "[path]")
 def cmd_attrib(args):
     """List directory, read-only and hidden attributes."""
@@ -537,7 +507,6 @@ def cmd_attrib(args):
             attrs += "H"
         print(f"{attrs:<10} {path}")
 
-
 @_command("diskpart")
 def cmd_diskpart(args):
     """Inspect current volume usage in a read-only prompt."""
@@ -551,7 +520,6 @@ def cmd_diskpart(args):
             print(f"{CURRENT_DIR}: {usage.total:,} bytes total, {usage.free:,} bytes free")
         else:
             print("Available commands: LIST VOLUME, LIST DISK, EXIT")
-
 
 @_command("set", "[name[=value]]")
 def cmd_set(args):
@@ -574,7 +542,6 @@ def cmd_set(args):
     else:
         print(f"Environment variable {key} not defined.")
 
-
 @_command("path", "[search path]")
 def cmd_path(args):
     """Show or update the search path inherited by new processes."""
@@ -582,7 +549,6 @@ def cmd_path(args):
         ENVIRONMENT_VARS["PATH"] = args
     else:
         print(f"PATH={ENVIRONMENT_VARS.get('PATH', '')}")
-
 
 @_command("echo", "[message | ON | OFF]")
 def cmd_echo(args):
@@ -594,12 +560,10 @@ def cmd_echo(args):
     else:
         print(args)
 
-
 @_command("compact", "[file]")
 def cmd_compact(args):
     """Show compression support."""
     print("COMPACT is unsupported. No files were compressed.")
-
 
 @_command("cipher", "[/W]")
 def cmd_cipher(args):
@@ -614,7 +578,6 @@ def cmd_where(args):
     match = shutil.which(name, path=ENVIRONMENT_VARS.get("PATH", os.defpath))
     print(match or f"Could not find executable: {name}")
 
-
 @_command("timeout", "[/T] seconds")
 def cmd_timeout(args):
     """Wait for a nonnegative number of seconds or until Ctrl+C."""
@@ -627,7 +590,6 @@ def cmd_timeout(args):
     print(f"Waiting for {seconds} seconds. Press Ctrl+C to stop.")
     time.sleep(seconds)
 
-
 @_command("title", "text")
 def cmd_title(args):
     """Set the title in compatible interactive terminals."""
@@ -637,7 +599,6 @@ def cmd_title(args):
         print("TITLE requires an interactive terminal.")
         return
     print(f"\033]0;{args}\007", end="", flush=True)
-
 
 @_command("color", "[BG]")
 def cmd_color(args):
@@ -657,7 +618,6 @@ def cmd_color(args):
     bg = (100 if background >= 8 else 40) + palette[background % 8]
     fg = (90 if foreground >= 8 else 30) + palette[foreground % 8]
     CURRENT_COLOR = f"\033[{bg};{fg}m"
-
 
 @_command("help", "[command]")
 def cmd_help(args):
@@ -680,20 +640,17 @@ def cmd_help(args):
         print(f"  {handler.usage:<33} {handler.__doc__ or ''}")
     print('\nUse HELP command for aliases. Put paths with spaces in double quotes.')
 
-
 @_command("clear", aliases=("cls",))
 def cmd_clear(args):
     """Clear the interactive screen."""
     # Only fixed commands are sent to the shell, never user input.
     os.system("cls" if os.name == "nt" else "test -t 1 && clear")
 
-
 @_command("quit", aliases=("exit", "logout"))
 def cmd_quit(args):
     """Exit TerminalX."""
     print("Thank you for using TerminalX!")
     return True
-
 
 def _run_external_command(command_line):
     """Let Windows parse its native command line. On POSIX pass an argv list."""
@@ -709,7 +666,6 @@ def _run_external_command(command_line):
     except OSError as exc:
         print(f"Command failed: {exc}")
 
-
 def execute_line(line):
     """Dispatch one line. Only QUIT and its aliases return True."""
     parts = line.split(maxsplit=1)
@@ -721,7 +677,6 @@ def execute_line(line):
         _run_external_command(line)
         return False
     return handler(parts[1] if len(parts) > 1 else "") is True
-
 
 def main():
     """Run the TerminalX prompt."""
@@ -751,7 +706,6 @@ def main():
         except OSError as exc:
             print(f"TerminalX: {exc}")
             break
-
 
 if __name__ == "__main__":
     main()
