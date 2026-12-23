@@ -20,4 +20,4 @@ terminalx = "TerminalX:main"
 name = "TerminalX"
 
 [tool.flit.sdist]
-include = ["tests/*.py"]
+include = ["tests/*.py", "TerminalX.c", "native/*.h", "native/registry.inc", "tools/sync_commands.py"]
