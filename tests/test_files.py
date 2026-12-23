@@ -119,10 +119,13 @@ class FileCommands(unittest.TestCase):
             Path("broken").symlink_to(Path("missing"))
         except (NotImplementedError, OSError):
             self.skipTest("Symlinks are unavailable")
-        other = tempfile.TemporaryDirectory()
-        self.addCleanup(other.cleanup)
-        os.chdir(other.name)
-        output = self.run_line("attrib")
+        previous = os.getcwd()
+        with tempfile.TemporaryDirectory() as other:
+            try:
+                os.chdir(other)
+                output = self.run_line("attrib")
+            finally:
+                os.chdir(previous)
         self.assertIn("ATTRIB:", output)
         self.assertIn("good", output)
 
