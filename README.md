@@ -4,7 +4,7 @@ A Python terminal environment inspired by Windows CMD, with cross-platform alias
 
 ## What it is
 
-TerminalX is a single-file terminal application that provides a collection of Windows-style commands and familiar Unix aliases from one prompt.
+The main application is [TerminalX.py](TerminalX.py). A separate [C edition](#c-edition) provides a smaller set of built-in commands.
 
 TerminalX implements a subset of CMD. Some commands depend on the host operating system, installed utilities, and available permissions.
 
@@ -83,6 +83,19 @@ python TerminalX.py
 ```
 
 A direct script launch can still work with reduced functionality when optional system information/process features are unavailable.
+
+## C edition
+
+[TerminalX.c](TerminalX.c) runs independently of the Python package. It supports directory navigation and listing, reading files, basic host information and built-ins such as `echo`, `help` and `exit`. Use `help` in the C prompt to see the available commands.
+
+On Linux or macOS, build and start it with
+
+```bash
+cc -std=c11 -Wall -Wextra TerminalX.c -o terminalx-c
+./terminalx-c
+```
+
+On Windows with MinGW, use `gcc TerminalX.c -o terminalx-c.exe -lws2_32`.
 
 ## Examples
 

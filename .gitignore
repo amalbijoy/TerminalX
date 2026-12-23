@@ -7,3 +7,5 @@ dist/
 .venv/
 .coverage
 .pytest_cache/
+/terminalx-c
+/terminalx-c.exe
