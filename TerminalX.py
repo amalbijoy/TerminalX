@@ -651,7 +651,8 @@ def cmd_help(args):
 def cmd_clear(args):
     """Clear the interactive screen."""
     # Only fixed commands are sent to the shell, never user input.
-    os.system("cls" if os.name == "nt" else "test -t 1 && clear")
+    if sys.stdout.isatty():
+        os.system("cls" if os.name == "nt" else "clear")
 
 @_command("quit", aliases=("exit", "logout"))
 def cmd_quit(args):
