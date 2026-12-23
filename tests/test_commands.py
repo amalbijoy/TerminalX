@@ -183,6 +183,5 @@ class PlatformTests(unittest.TestCase):
             stub.Process.side_effect = stub.Error("access denied")
             self.assertIn("access denied", capture(tx.cmd_taskkill, "/PID 456"))
 
-
 if __name__ == "__main__":
     unittest.main()
