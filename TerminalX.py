@@ -25,7 +25,6 @@ except ImportError:  # Running the source directly without optional process tool
     psutil = None
     ProcessError = OSError
 
-
 __version__ = "1.1.0"
 
 COLOR_CODES = {
