@@ -1,4 +1,4 @@
-"""Filesystem regressions use mocks for deletion and an isolated working tree."""
+"""Uses Filesystem regressions to use mocks for deletion and making an isolated working tree."""
 
 import contextlib
 import io
