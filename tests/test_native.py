@@ -219,6 +219,33 @@ class NativeParity(unittest.TestCase):
             self.assertIn("arg <2>\narg <example.test>", output)
             self.assertIn("arg <-x y>\narg <-n>", output)
 
+    def test_edge_cases_and_validation_parity(self):
+        commands = [
+            'ren "sub/old/" new',
+            'del "a b" /s',
+            "title a\u009bb",
+            "timeout \u0660",
+            "ping -c \u0661 127.0.0.1",
+            "taskkill /pid \u0662",
+        ]
+        out, state = self.run_both(commands, directories=["sub/old"])[0]
+        self.assertEqual(state, {"sub": None, "sub/new": None})
+        self.assertIn("Deletion switches are unsupported.", out)
+        self.assertIn("TITLE: Use a printable title.", out)
+        self.assertIn("TIMEOUT:", out)
+        self.assertIn("PING:", out)
+        self.assertIn("TASKKILL:", out)
+
+    def test_attrib_continues_after_broken_symlink(self):
+        def broken(root):
+            try:
+                (root / "broken").symlink_to(root / "missing")
+            except (NotImplementedError, OSError):
+                self.skipTest("Symlinks are unavailable")
+        for out, _ in self.run_both(["attrib"], {"good": b"ok"}, setup=broken, strict=False):
+            self.assertIn("ATTRIB:", out)
+            self.assertIn("good", out)
+
 
 if __name__ == "__main__":
     unittest.main()

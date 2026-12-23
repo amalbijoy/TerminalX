@@ -23,10 +23,13 @@ static void set_color(char *args) {
 
 static void title(char *args) {
     if (!*args) { error_msg("Use a printable title."); return; }
-    for (char *p = args; *p; p++) {
-        if (iscntrl((unsigned char)*p)) { error_msg("Use a printable title."); return; }
+    for (const unsigned char *p = (const unsigned char *)args; *p; p++) {
+        if (iscntrl(*p) || (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f)) {
+            error_msg("Use a printable title.");
+            return;
+        }
     }
-    if (interactive) printf("\033]0;%s\007", args);
+    if (interactive) { printf("\033]0;%s\007", args); fflush(stdout); }
     else puts("TITLE requires an interactive terminal.");
 }
 

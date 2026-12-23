@@ -101,6 +101,30 @@ class FileCommands(unittest.TestCase):
         Path("sub/taken").write_text("keep", encoding="utf-8")
         self.assertIn("already exists", self.run_line("ren sub/new taken"))
         self.assertEqual("keep", Path("sub/taken").read_text(encoding="utf-8"))
+        Path("sub/dir").mkdir()
+        self.run_line(f'ren "sub/dir{os.sep}" moved')
+        self.assertTrue(Path("sub/moved").is_dir())
+        if os.name != "nt":
+            self.assertIn("REN:", self.run_line('ren "sub/new/" bad'))
+            self.assertTrue(Path("sub/new").exists())
+
+    def test_del_reports_unsupported_switches_before_path_count(self):
+        with patch("os.remove") as remove:
+            self.assertIn("switches are unsupported", self.run_line('del "a b" /s'))
+            remove.assert_not_called()
+
+    def test_attrib_uses_current_dir_and_skips_broken_entries(self):
+        Path("good").touch()
+        try:
+            Path("broken").symlink_to(Path("missing"))
+        except (NotImplementedError, OSError):
+            self.skipTest("Symlinks are unavailable")
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        os.chdir(other.name)
+        output = self.run_line("attrib")
+        self.assertIn("ATTRIB:", output)
+        self.assertIn("good", output)
 
     def test_findstr_quoted_phrase_and_filename(self):
         Path("app log.txt").write_text("other\nHello World\n", encoding="utf-8")
