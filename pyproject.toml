@@ -5,7 +5,7 @@ build-backend = "flit_core.buildapi"
 [project]
 name = "terminalx"
 dynamic = ["version"]
-description = "A cross-platform terminal environment inspired by Windows CMD."
+description = "A cross-platform terminal environment shell inspired by Windows CMD."
 readme = "README.md"
 requires-python = ">=3.8"
 license = "GPL-3.0-only"
