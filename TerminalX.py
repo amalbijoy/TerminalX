@@ -48,7 +48,6 @@ ENVIRONMENT_VARS = os.environ
 COMMANDS = {}
 ALIASES = {}
 
-
 def _command(name, usage="", aliases=()):
     """Register a built-in and keep its aliases, usage and help together."""
     def register(handler):
@@ -69,7 +68,6 @@ def _command(name, usage="", aliases=()):
 
     return register
 
-
 def _arguments(text):
     """Group double-quoted fields without treating Windows backslashes as escapes."""
     lexer = shlex.shlex(text, posix=True)
@@ -77,7 +75,6 @@ def _arguments(text):
     lexer.escape = lexer.commenters = ""
     lexer.quotes = '"'
     return list(lexer)
-
 
 def _path(text):
     # One-path commands historically also allow unquoted spaces.
