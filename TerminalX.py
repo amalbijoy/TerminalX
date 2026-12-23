@@ -21,7 +21,7 @@ from pathlib import Path
 try:
     import psutil
     from psutil import Error as ProcessError
-except ImportError:  # Running the source directly without optional process tools.
+except ImportError:  
     psutil = None
     ProcessError = OSError
 
@@ -58,7 +58,6 @@ def _command(name, usage="", aliases=()):
                 return handler(args.strip())
             except (OSError, ValueError, OverflowError, ProcessError) as exc:
                 print(f"{name.upper()}: {exc}")
-
         invoke.usage = f"{name.upper()} {usage}".rstrip()
         COMMANDS[name] = invoke
         for alias in aliases:
