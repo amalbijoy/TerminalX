@@ -39,7 +39,8 @@ class PromptTests(unittest.TestCase):
                 tx.main()
             output = console.getvalue()
         self.assertEqual(clear.call_count, 3)
-        self.assertIn(os.getcwd(), read.call_args_list[0][0][0])
+        expected_dir = tx._prompt_directory(os.getcwd()) if sys.stdin.isatty() else os.getcwd()
+        self.assertIn(expected_dir, read.call_args_list[0][0][0])
         self.assertNotIn("Error:", output)
         self.assertIn("hello", output)
         self.assertIn("Thank you", output)
@@ -184,7 +185,29 @@ class PlatformTests(unittest.TestCase):
     def test_no_process_module(self):
         with patch.object(tx, "psutil", None):
             self.assertIn("psutil", capture(tx.cmd_taskkill, "/pid 123"))
+            self.assertIn("positive process ID", capture(tx.cmd_taskkill, "/pid 0"))
+            self.assertIn("positive process ID", capture(tx.cmd_taskkill, "/pid -1"))
             self.assertIn("psutil", capture(tx.cmd_systeminfo))
+
+    def test_unicode_digits_are_rejected_for_numeric_arguments(self):
+        with patch("time.sleep") as sleep, patch("subprocess.run") as run, \
+                patch.object(tx, "psutil") as stub:
+            stub.Error = RuntimeError
+            self.assertIn("TIMEOUT:", capture(tx.cmd_timeout, "\u0660"))
+            self.assertIn("PING:", capture(tx.cmd_ping, "-c \u0661 127.0.0.1"))
+            self.assertIn("TASKKILL:", capture(tx.cmd_taskkill, "/pid \u0662"))
+            self.assertIn("TASKKILL:", capture(tx.cmd_taskkill, "\u0662"))
+            sleep.assert_not_called()
+            run.assert_not_called()
+            stub.Process.assert_not_called()
+
+    def test_whoami_and_systeminfo_handle_missing_passwd_entry(self):
+        for exc in (KeyError("no user"), OSError("no user")):
+            with patch("getpass.getuser", side_effect=exc), \
+                    patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("USERDOMAIN", None)
+                self.assertEqual(capture(tx.cmd_whoami), "Unknown\n")
+                self.assertIn("Current user: Unknown", capture(tx.cmd_systeminfo))
 
     def test_taskkill_validation_and_dispatch_are_mocked(self):
         with patch.object(tx, "psutil") as stub:
