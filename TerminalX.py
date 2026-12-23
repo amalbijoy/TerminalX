@@ -86,13 +86,11 @@ def _path(text):
         raise ValueError("A path is required.")
     return text
 
-
 def _pair(text):
     fields = _arguments(text)
     if len(fields) != 2 or not all(fields):
         raise ValueError("Expected two arguments. Put paths with spaces in double quotes.")
     return fields
-
 
 def show_banner():
     banner = f"""{COLOR_CODES['bright_red']}
@@ -109,7 +107,6 @@ def show_banner():
         pass  # The version line also works on legacy Windows code pages.
     print(f"{COLOR_CODES['bright_green']}TerminalX [Version {__version__}]{COLOR_CODES['default']}")
     print("Type HELP for commands.")
-
 
 # File and directory commands
 
