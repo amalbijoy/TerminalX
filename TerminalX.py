@@ -85,6 +85,32 @@ def _path(text):
         raise ValueError("A path is required.")
     return text
 
+def _is_decimal(text):
+    """Accept ASCII decimal digits only, matching the native C edition."""
+    return bool(text) and text.isascii() and text.isdigit()
+
+def _is_link(path):
+    """Match symlinks on POSIX and reparse points (symlinks/junctions) on Windows."""
+    if os.name == "nt":
+        try:
+            return bool(os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        except OSError:
+            return False
+    return os.path.islink(path)
+
+def _current_user():
+    """Return the current username without failing on unmapped UIDs in Python < 3.13."""
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return "Unknown"
+
+def _strip_trailing_separators(path):
+    drive, tail = os.path.splitdrive(path)
+    seps = os.sep + (os.altsep or "")
+    stripped = tail.rstrip(seps)
+    return drive + (stripped or tail[:1])
+
 def _pair(text):
     fields = _arguments(text)
     if len(fields) != 2 or not all(fields):
@@ -179,8 +205,12 @@ def cmd_move(args):
 def cmd_ren(args):
     """Rename a file or directory without replacing an existing item."""
     source, name = _pair(args)
+    clean_source = _strip_trailing_separators(source)
     if not os.path.dirname(name):
-        name = os.path.join(os.path.dirname(source), name)
+        name = os.path.join(os.path.dirname(clean_source), name)
+    if (clean_source != source and not _is_link(clean_source)
+            and os.path.isdir(clean_source)):
+        source = clean_source
     if os.path.lexists(name):
         raise FileExistsError(f"Destination already exists: {name}")
     os.rename(source, name)
@@ -189,9 +219,9 @@ def cmd_ren(args):
 @_command("del", "filename or pattern", ("delete", "rm"))
 def cmd_del(args):
     """Remove files only. Unquoted * and ? match multiple files."""
-    path = _path(args)
     if any(part.lower() in ("/s", "/p", "/q", "/f") for part in _arguments(args)):
         raise ValueError("Deletion switches are unsupported.")
+    path = _path(args)
     if '"' not in args and ("*" in path or "?" in path):
         targets = glob.glob(path)
         if not targets:
@@ -256,7 +286,7 @@ def cmd_systeminfo(args):
     print(f"Architecture: {platform.machine()}")
     print(f"Processor: {platform.processor() or 'Unknown'}")
     print(f"Python version: {platform.python_version()}")
-    print(f"Current user: {getpass.getuser()}")
+    print(f"Current user: {_current_user()}")
     if psutil is None:
         print("Memory information requires psutil.")
     else:
@@ -273,7 +303,7 @@ def cmd_hostname(args):
 def cmd_whoami(args):
     """Display the current account."""
     domain = os.environ.get("USERDOMAIN")
-    print((domain + "\\" if domain else "") + getpass.getuser())
+    print((domain + "\\" if domain else "") + _current_user())
 
 @_command("date")
 def cmd_date(args):
@@ -307,7 +337,7 @@ def cmd_taskkill(args):
     if parts == ["/?"]:
         print(cmd_taskkill.usage)
         return
-    if len(parts) == 1 and parts[0].isdecimal():
+    if len(parts) == 1 and _is_decimal(parts[0]):
         parts.insert(0, "/pid")
     force = len(parts) == 3 and parts[0].lower() == "/f"
     if force:
@@ -318,13 +348,13 @@ def cmd_taskkill(args):
     if len(parts) != 2 or not parts[1] or parts[0].lower() not in ("/pid", "/im"):
         raise ValueError(cmd_taskkill.usage)
     mode, value = parts
+    if mode.lower() == "/pid" and (not _is_decimal(value) or int(value) <= 0):
+        raise ValueError("Expected a positive process ID.")
     if psutil is None:
         print("Process management requires psutil.")
         return
     try:
         if mode.lower() == "/pid":
-            if not value.isdecimal() or int(value) <= 0:
-                raise ValueError("Expected a positive process ID.")
             targets = [psutil.Process(int(value))]
         else:
             targets = [
@@ -377,7 +407,7 @@ def cmd_ping(args):
         if token.lower() == "-t" and count is None and not continuous:
             continuous = True
         elif token.lower() in ("-n", "-c") and count is None and not continuous:
-            if not parts or not parts[0].isdecimal() or int(parts[0]) <= 0:
+            if not parts or not _is_decimal(parts[0]) or int(parts[0]) <= 0:
                 raise ValueError(f"Expected a positive count after {token}.")
             count = int(parts.popleft())
         elif host is None and re.fullmatch(r"[a-zA-Z0-9:][a-zA-Z0-9.:-]*", token):
@@ -498,7 +528,12 @@ def cmd_attrib(args):
     """List directory, read-only and hidden attributes."""
     paths = [_path(args)] if args else sorted(os.listdir(CURRENT_DIR))
     for path in paths:
-        info = os.stat(path)
+        target = path if args else os.path.join(CURRENT_DIR, path)
+        try:
+            info = os.stat(target)
+        except OSError as exc:
+            print(f"ATTRIB: {exc}")
+            continue
         attrs = "D" if stat.S_ISDIR(info.st_mode) else ""
         if not info.st_mode & stat.S_IWRITE:
             attrs += "R"
@@ -591,7 +626,7 @@ def cmd_timeout(args):
         fields.pop()
     if fields and fields[0].lower() == "/t":
         fields.pop(0)
-    if len(fields) != 1 or not fields[0].isdecimal():
+    if len(fields) != 1 or not _is_decimal(fields[0]):
         raise ValueError(cmd_timeout.usage)
     seconds = int(fields[0])
     print(f"Waiting for {seconds} seconds. Press Ctrl+C to stop.")

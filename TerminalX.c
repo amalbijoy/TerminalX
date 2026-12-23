@@ -146,7 +146,11 @@ static bool execute_line(char *line) {
 
 static char *prompt_dir(char *path) {
     const char *home = home_dir();
+#ifdef _WIN32
     if (home && *home && isatty(fileno(stdin)) && !strchr(path, ':')) {
+#else
+    if (home && *home && isatty(fileno(stdin))) {
+#endif
         size_t n = strlen(home);
         if (!strncmp(path, home, n) && (!path[n] || separator(path[n])))
             return join("~", path + n);

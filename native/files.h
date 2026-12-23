@@ -107,7 +107,8 @@ static void list_dir(char *args, bool attributes) {
             char flags[4] = {0};
             bool hidden = *base_name(name) == '.';
 #ifdef _WIN32
-            hidden |= (GetFileAttributesA(path) & FILE_ATTRIBUTE_HIDDEN) != 0;
+            DWORD attr = GetFileAttributesA(path);
+            hidden |= attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN) != 0;
 #endif
             if (folder) strcat(flags, "D");
             if (!(st.st_mode & S_IWUSR)) strcat(flags, "R");
@@ -198,8 +199,10 @@ static void make_dirs(char *args) {
     if (!path) return;
     char *p = path;
 #ifdef _WIN32
-    if (p[1] == ':') p += 2;
-    else if (separator(p[0]) && separator(p[1])) {
+    if (p[1] == ':') {
+        p += 2;
+        if (separator(*p)) ++p;
+    } else if (separator(p[0]) && separator(p[1])) {
         p += 2;
         p += strcspn(p, SEPARATORS);
         if (*p) ++p;
@@ -210,9 +213,13 @@ static void make_dirs(char *args) {
         if (*p && !separator(*p)) continue;
         char c = *p;
         *p = 0;
-        if (*path && !directory(path) && mkdir_one(path) && !(errno == EEXIST && directory(path))) {
-            file_error(path);
-            return;
+        if (*path && !directory(path) && mkdir_one(path)) {
+            int code = errno;
+            if (!(code == EEXIST && directory(path))) {
+                errno = code;
+                file_error(path);
+                return;
+            }
         }
         *p = c;
         if (!c) break;
@@ -253,14 +260,25 @@ static bool copy_file(const char *src, const char *dst) {
         return false;
     }
     bool ok = !ftruncate(out, 0);
+    int saved_errno = ok ? 0 : errno;
     char buffer[65536];
     while (ok && !interrupted) {
         ssize_t n = read(in, buffer, sizeof(buffer));
         if (n == 0) break;
-        if (n < 0) { ok = false; break; }
+        if (n < 0) {
+            if (errno == EINTR && !interrupted) continue;
+            saved_errno = errno;
+            ok = false;
+            break;
+        }
         for (ssize_t pos = 0; pos < n;) {
             ssize_t written = write(out, buffer + pos, (size_t)(n-pos));
-            if (written <= 0) { ok = false; break; }
+            if (written <= 0) {
+                if (written < 0 && errno == EINTR && !interrupted) continue;
+                saved_errno = written < 0 ? errno : EIO;
+                ok = false;
+                break;
+            }
             pos += written;
         }
     }
@@ -271,12 +289,24 @@ static bool copy_file(const char *src, const char *dst) {
         struct timespec stamps[] = {a.st_atim, a.st_mtim};
 #endif
         ok = !fchmod(out, a.st_mode & 0777) && !futimens(out, stamps);
+        if (!ok) saved_errno = errno;
     }
-    if (close(out)) ok = false;
+    if (close(out) && ok) { saved_errno = errno; ok = false; }
     close(in);
-    if (!ok) file_error(dst);
+    if (!ok) { errno = saved_errno; file_error(dst); }
     return ok && !interrupted;
 #endif
+}
+
+static char *strip_trailing_seps(const char *path) {
+    size_t n = strlen(path);
+    size_t min_len = 1;
+#ifdef _WIN32
+    if (isalpha((unsigned char)path[0]) && path[1] == ':')
+        min_len = separator(path[2]) ? 3 : 2;
+#endif
+    while (n > min_len && separator(path[n - 1])) n--;
+    return slice(path, n);
 }
 
 static void transfer(CommandID id, char *args) {
@@ -284,11 +314,14 @@ static void transfer(CommandID id, char *args) {
     if (!pair(args, &src, &dst)) return;
     bool into_dir = id != TX_REN && directory(dst);
     if (into_dir) {
-        size_t n = strlen(src);
-        while (n > 1 && separator(src[n-1])) src[--n] = 0;
+        src = strip_trailing_seps(src);
         dst = path_join(dst, base_name(src));
-    } else if (id == TX_REN && base_name(dst) == dst) {
-        dst = join(slice(src, (size_t)(base_name(src) - src)), dst);
+    } else if (id == TX_REN) {
+        char *clean = strip_trailing_seps(src);
+        if (base_name(dst) == dst)
+            dst = join(slice(src, (size_t)(base_name(clean) - clean)), dst);
+        if (strcmp(clean, src) && !link_path(clean) && directory(clean))
+            src = clean;
     }
     FileInfo st;
     if ((id == TX_REN || (id == TX_MOVE && into_dir)) &&
@@ -301,7 +334,9 @@ static void transfer(CommandID id, char *args) {
         return;
     }
     if (rename(src, dst)) {
-        if (errno != EXDEV || id != TX_MOVE || directory(src) || link_path(src)) {
+        int code = errno;
+        if (code != EXDEV || id != TX_MOVE || directory(src) || link_path(src)) {
+            errno = code;
             file_error(src);
             return;
         }
