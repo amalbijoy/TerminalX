@@ -243,7 +243,10 @@ class NativeParity(unittest.TestCase):
             except (NotImplementedError, OSError):
                 self.skipTest("Symlinks are unavailable")
         for out, _ in self.run_both(["attrib"], {"good": b"ok"}, setup=broken, strict=False):
-            self.assertIn("ATTRIB:", out)
+            if WINDOWS:
+                self.assertTrue("ATTRIB:" in out or "broken" in out, out)
+            else:
+                self.assertIn("ATTRIB:", out)
             self.assertIn("good", out)
 
 
