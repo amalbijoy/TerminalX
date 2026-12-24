@@ -36,8 +36,8 @@ static void ipconfig(char *args) {
     if (rc != NO_ERROR) { error_msg("Interface information unavailable."); return; }
     for (IP_ADAPTER_ADDRESSES *a = list; a; a = a->Next) {
         int n = WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, NULL, 0, NULL, NULL);
-        char *name = alloc_items((size_t)n+1, 1);
-        if (n) WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, name, n, NULL, NULL);
+        char *name = alloc_items((size_t)(n > 0 ? n : 0) + 1, 1);
+        if (n > 0) WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, name, n, NULL, NULL);
         for (IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next) {
             const struct sockaddr *addr = u->Address.lpSockaddr;
             if (!addr) continue;
@@ -47,10 +47,11 @@ static void ipconfig(char *args) {
             char text[INET6_ADDRSTRLEN];
             const char *m = NULL;
             if (*args && bits <= bytes * 8) {
-                for (int k = 0; k < bits; ++k) mask[k/8] |= (unsigned char)(128 >> (k%8));
+                for (int k = 0; k < bits; ++k)
+                    mask[k / 8] = (unsigned char)(mask[k / 8] | (128 >> (k % 8)));
                 m = inet_ntop(addr->sa_family, mask, text, sizeof(text));
             }
-            print_address(n ? name : a->AdapterName, address_string(addr), m);
+            print_address(n > 0 ? name : a->AdapterName, address_string(addr), m);
         }
     }
 #else
@@ -106,22 +107,25 @@ static void ping_host(char *args) {
     if (!host) { usage(); return; }
     char times[24];
     snprintf(times, sizeof(times), "%lu", count ? count : 4);
+    char cmd[] = "ping";
 #ifdef _WIN32
-    char *normal[] = {"ping", "-n", times, host, NULL};
-    char *forever[] = {"ping", "-t", host, NULL};
+    char flag_n[] = "-n", flag_t[] = "-t";
+    char *normal[] = {cmd, flag_n, times, host, NULL};
+    char *forever[] = {cmd, flag_t, host, NULL};
 #else
-    char *normal[] = {"ping", "-c", times, host, NULL};
-    char *forever[] = {"ping", host, NULL};
+    char flag_c[] = "-c";
+    char *normal[] = {cmd, flag_c, times, host, NULL};
+    char *forever[] = {cmd, host, NULL};
 #endif
     run_program(continuous ? forever : normal);
 }
 
 static void netstat_options(char *args) {
     Strings opts = {0};
-    push(&opts, "netstat");
+    push(&opts, duplicate("netstat"));
     if (!split_fields(args, &opts, false)) return;
 #ifdef __linux__
-    if (opts.n == 1) push(&opts, "-tuln");
+    if (opts.n == 1) push(&opts, duplicate("-tuln"));
 #endif
     run_program(opts.v);
 }

@@ -2,7 +2,7 @@
 #ifdef _WIN32
 #define SEP "\\"
 #define SEPARATORS "/\\"
-#define getcwd _getcwd
+#define tx_getcwd(s, n) _getcwd((s), (int)(n))
 #define chdir _chdir
 #define mkdir_one(p) _mkdir(p)
 #define rmdir _rmdir
@@ -12,6 +12,7 @@ typedef struct _stat64 FileInfo;
 #else
 #define SEP "/"
 #define SEPARATORS "/"
+#define tx_getcwd(s, n) getcwd((s), (n))
 #define mkdir_one(p) mkdir(p, 0777)
 #define tx_stat stat
 typedef struct stat FileInfo;
@@ -21,9 +22,9 @@ static char *cwd(void) {
     size_t cap = 256;
     do {
         char *s = alloc_items(cap, 1);
-        if (getcwd(s, (int)cap)) return s;
+        if (tx_getcwd(s, cap)) return s;
         cap *= 2;
-    } while (errno == ERANGE && cap <= INT_MAX);
+    } while (errno == ERANGE && cap <= (size_t)INT_MAX);
     return NULL;
 }
 
@@ -108,7 +109,7 @@ static void list_dir(char *args, bool attributes) {
             bool hidden = *base_name(name) == '.';
 #ifdef _WIN32
             DWORD attr = GetFileAttributesA(path);
-            hidden |= attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN) != 0;
+            if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN) != 0) hidden = true;
 #endif
             if (folder) strcat(flags, "D");
             if (!(st.st_mode & S_IWUSR)) strcat(flags, "R");
@@ -124,9 +125,10 @@ static void list_dir(char *args, bool attributes) {
             dirs++;
             printf("%s    <DIR>          %s\n", stamp, name);
         } else {
+            unsigned long long size = st.st_size > 0 ? (unsigned long long)st.st_size : 0;
             files++;
-            total += st.st_size;
-            printf("%s        %12s %s\n", stamp, number(st.st_size), name);
+            total += size;
+            printf("%s        %12s %s\n", stamp, number(size), name);
         }
     }
     if (!attributes) {
@@ -135,7 +137,7 @@ static void list_dir(char *args, bool attributes) {
 }
 
 typedef struct Node {
-    char *path, *prefix;
+    const char *path, *prefix;
     bool last, descend;
     struct Node *next;
 } Node;
@@ -148,7 +150,7 @@ static void tree(char *args) {
     while (stack && !interrupted) {
         Node *n = stack;
         stack = n->next;
-        char *prefix = n->prefix;
+        const char *prefix = n->prefix;
         if (prefix) printf("%s%s%s\n", prefix, n->last ? "`-- " : "|-- ", base_name(n->path));
         else puts(root);
         if (!n->descend) continue;
@@ -288,7 +290,7 @@ static bool copy_file(const char *src, const char *dst) {
 #else
         struct timespec stamps[] = {a.st_atim, a.st_mtim};
 #endif
-        ok = !fchmod(out, a.st_mode & 0777) && !futimens(out, stamps);
+        ok = !fchmod(out, (mode_t)(a.st_mode & 0777)) && !futimens(out, stamps);
         if (!ok) saved_errno = errno;
     }
     if (close(out) && ok) { saved_errno = errno; ok = false; }

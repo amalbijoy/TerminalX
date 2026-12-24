@@ -10,7 +10,8 @@ static void set_color(char *args) {
     const int palette[] = {0,4,2,6,1,5,3,7};
     if (!*args) { strcpy(prompt_color, "\033[0m"); return; }
     if (strlen(args) != 2 || !isxdigit((unsigned char)args[0]) ||
-        !isxdigit((unsigned char)args[1]) || tolower(args[0]) == tolower(args[1])) {
+        !isxdigit((unsigned char)args[1]) ||
+        tolower((unsigned char)args[0]) == tolower((unsigned char)args[1])) {
         error_msg("Use two different hexadecimal digits, for example 0A.");
         return;
     }
@@ -92,13 +93,13 @@ static void wait_seconds(char *args) {
     Strings parts = {0};
     if (!split_fields(args, &parts, false)) return;
     if (parts.n && equal(parts.v[parts.n-1], "/nobreak")) --parts.n;
-    size_t i = parts.n && equal(parts.v[0], "/t");
+    size_t i = (parts.n && equal(parts.v[0], "/t")) ? 1 : 0;
     unsigned long seconds;
     if (parts.n != i+1 || !decimal(parts.v[i], &seconds)) { usage(); return; }
     printf("Waiting for %lu seconds. Press Ctrl+C to stop.\n", seconds);
     fflush(stdout);
 #ifdef _WIN32
-    for (unsigned long i = 0; i < seconds && !interrupted; i++) Sleep(1000);
+    for (unsigned long s = 0; s < seconds && !interrupted; s++) Sleep(1000);
 #else
     if (seconds) sleep((unsigned)seconds);
 #endif
@@ -160,7 +161,7 @@ static char *windows_line(char **argv) {
 static void run_line(char *line) {
     STARTUPINFOA start = {0};
     PROCESS_INFORMATION process = {0};
-    start.cb = sizeof(start);
+    start.cb = (DWORD)sizeof(start);
     fflush(stdout);
     if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &start, &process)) {
         printf("Command not found: %s\n", slice(line, strcspn(line, " \t")));
