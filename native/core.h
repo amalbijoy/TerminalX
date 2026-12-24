@@ -240,7 +240,7 @@ static char *number(unsigned long long value) {
     unsigned i = 0;
     do {
         if (i && i % 3 == 0) *--s = ',';
-        *--s = '0' + (char)(value % 10);
+        *--s = (char)('0' + (value % 10));
         value /= 10;
         i++;
     } while (value);

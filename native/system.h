@@ -58,7 +58,7 @@ static void system_info(bool full) {
 #ifdef _WIN32
     platform_name = "Windows";
     OSVERSIONINFOEXW info = {0};
-    info.dwOSVersionInfoSize = sizeof(info);
+    info.dwOSVersionInfoSize = (DWORD)sizeof(info);
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     typedef LONG (WINAPI *VersionFunc)(OSVERSIONINFOEXW *);
     union { FARPROC address; VersionFunc call; } query;
@@ -71,7 +71,7 @@ static void system_info(bool full) {
     }
     arch = getenv("PROCESSOR_ARCHITECTURE") ? getenv("PROCESSOR_ARCHITECTURE") : arch;
     MEMORYSTATUSEX mem = {0};
-    mem.dwLength = sizeof(mem);
+    mem.dwLength = (DWORD)sizeof(mem);
     if (full && GlobalMemoryStatusEx(&mem)) {
         total = (double)mem.ullTotalPhys;
         available = (double)mem.ullAvailPhys;
@@ -86,13 +86,13 @@ static void system_info(bool full) {
     }
     if (full) {
         long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
-        if (pages > 0 && page > 0) total = (double)pages * page;
+        if (pages > 0 && page > 0) total = (double)pages * (double)page;
 #ifdef __APPLE__
         mach_msg_type_number_t count = HOST_VM_INFO_COUNT;
         vm_statistics_data_t vm;
         mach_port_t host = mach_host_self();
-        if (host_statistics(host, HOST_VM_INFO, (host_info_t)&vm, &count) == KERN_SUCCESS)
-            available = ((double)vm.free_count + vm.inactive_count) * page;
+        if (page > 0 && host_statistics(host, HOST_VM_INFO, (host_info_t)&vm, &count) == KERN_SUCCESS)
+            available = ((double)vm.free_count + (double)vm.inactive_count) * (double)page;
         mach_port_deallocate(mach_task_self(), host);
 #else
         FILE *mem = fopen("/proc/meminfo", "r");
@@ -101,7 +101,7 @@ static void system_info(bool full) {
             unsigned long long kb;
             while (fgets(line, sizeof(line), mem)) {
                 if (sscanf(line, "MemAvailable: %llu", &kb) == 1) {
-                    available = (double)kb * 1024;
+                    available = (double)kb * 1024.0;
                     break;
                 }
             }
@@ -190,7 +190,7 @@ static void list_processes(ProcessQuery *query) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) { error_msg("Cannot list processes."); return; }
     PROCESSENTRY32 entry = {0};
-    entry.dwSize = sizeof(entry);
+    entry.dwSize = (DWORD)sizeof(entry);
     if (Process32First(snap, &entry)) {
         do {
             long long rss = -1;
@@ -198,7 +198,7 @@ static void list_processes(ProcessQuery *query) {
                 HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, entry.th32ProcessID);
                 if (h) {
                     PROCESS_MEMORY_COUNTERS mem;
-                    if (GetProcessMemoryInfo(h, &mem, sizeof(mem))) rss = (long long)mem.WorkingSetSize;
+                    if (GetProcessMemoryInfo(h, &mem, (DWORD)sizeof(mem))) rss = (long long)mem.WorkingSetSize;
                     CloseHandle(h);
                 }
             }
@@ -209,14 +209,15 @@ static void list_processes(ProcessQuery *query) {
 #elif defined(__APPLE__)
     int count = proc_listallpids(NULL, 0);
     if (count <= 0) { error_msg("Cannot list processes."); return; }
-    pid_t *pids = alloc_items((size_t)count + 64, sizeof(pid_t));
-    count = proc_listallpids(pids, (int)((count + 64) * sizeof(pid_t)));
+    size_t cap = (size_t)count + 64;
+    pid_t *pids = alloc_items(cap, sizeof(pid_t));
+    count = proc_listallpids(pids, (int)(cap * sizeof(pid_t)));
     for (int i = 0; i < count && !interrupted; ++i) {
         char name[1024] = {0};
-        if (proc_name(pids[i], name, sizeof(name)) <= 0) continue;
+        if (proc_name(pids[i], name, (uint32_t)sizeof(name)) <= 0) continue;
         struct proc_taskinfo info;
         long long rss = -1;
-        if (proc_pidinfo(pids[i], PROC_PIDTASKINFO, 0, &info, sizeof(info)) == (int)sizeof(info))
+        if (proc_pidinfo(pids[i], PROC_PIDTASKINFO, 0, &info, (int)sizeof(info)) == (int)sizeof(info))
             rss = (long long)info.pti_resident_size;
         process_entry(query, (unsigned long)pids[i], name, rss);
     }

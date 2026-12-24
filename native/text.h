@@ -61,7 +61,7 @@ static void text_file(CommandID id, char *args) {
                 ok = false;
                 break;
             }
-            size_t n = line->len - (line->data[line->len - 1] == '\n');
+            size_t n = line->len - (size_t)(line->data[line->len - 1] == '\n');
             push(&sorted, slice(line->data, n));
         } else if (id == TX_FINDSTR) {
             if (contains_folded(line, needle)) {
