@@ -314,12 +314,16 @@ static char *strip_trailing_seps(const char *path) {
 static void transfer(CommandID id, char *args) {
     char *src, *dst;
     if (!pair(args, &src, &dst)) return;
+    char *clean = strip_trailing_seps(src);
+    if (id != TX_REN && strcmp(clean, src) && !directory(clean)) {
+        error_msg("Source is not a directory.");
+        return;
+    }
     bool into_dir = id != TX_REN && directory(dst);
     if (into_dir) {
-        src = strip_trailing_seps(src);
+        src = clean;
         dst = path_join(dst, base_name(src));
     } else if (id == TX_REN) {
-        char *clean = strip_trailing_seps(src);
         if (base_name(dst) == dst)
             dst = join(slice(src, (size_t)(base_name(clean) - clean)), dst);
         if (strcmp(clean, src) && !link_path(clean) && directory(clean))
