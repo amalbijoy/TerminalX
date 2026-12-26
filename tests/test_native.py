@@ -135,6 +135,18 @@ class NativeParity(unittest.TestCase):
                 self.assertIn(label, output)
             self.assertIn("still running", output)
 
+    def test_trailing_separator_requires_a_directory_source(self):
+        commands = ['copy "note file/" dest', 'move "note file//" dest',
+                    'cp "note file/" other', 'mv "note file/" other']
+        if WINDOWS:
+            commands.extend(['copy "note file\\\\" dest', 'move "note file\\" dest'])
+        for out, state in self.run_both(commands, {"note file": b"original"}, ["dest"]):
+            self.assertEqual(state, {"note file": b"original", "dest": None})
+            self.assertEqual(out.count("Source is not a directory."), len(commands))
+
+        for _, state in self.run_both(["move docs/ dest"], {"docs/note": b"text"}, ["docs", "dest"]):
+            self.assertEqual(state, {"dest": None, "dest/docs": None, "dest/docs/note": b"text"})
+
     def test_wildcards_and_quoted_literal(self):
         data = {"a.tmp": b"a", "b.tmp": b"b", "keep": b"k", ".hidden.tmp": b"hidden"}
         for out, state in self.run_both(['del "*.tmp"', "del ?.tmp"], data, strict=False):
