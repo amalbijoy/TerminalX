@@ -187,17 +187,24 @@ def cmd_rd(args):
     os.rmdir(_path(args))
     print("Directory removed successfully.")
 
+def _transfer_pair(args):
+    source, destination = _pair(args)
+    clean = _strip_trailing_separators(source)
+    if source != clean and not os.path.isdir(clean):
+        raise ValueError("Source is not a directory.")
+    return source, destination
+
 @_command("copy", "source destination", ("cp",))
 def cmd_copy(args):
     """Copy a file to another file or directory."""
-    source, destination = _pair(args)
+    source, destination = _transfer_pair(args)
     shutil.copy2(source, destination)
     print("1 file copied.")
 
 @_command("move", "source destination", ("mv",))
 def cmd_move(args):
     """Move a file or directory."""
-    source, destination = _pair(args)
+    source, destination = _transfer_pair(args)
     shutil.move(source, destination)
     print("Move completed.")
 
