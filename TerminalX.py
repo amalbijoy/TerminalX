@@ -313,7 +313,11 @@ def cmd_tail(args):
 @_command("touch", "file")
 def cmd_touch(args):
     """Create an empty file or update its modification time."""
-    Path(_path(args)).touch()
+    path = _path(args)
+    # pathlib discards a trailing separator before it reaches the OS.
+    if path[-1] in (os.sep, os.altsep) and not os.path.isdir(path):
+        raise ValueError("A trailing separator requires an existing directory.")
+    Path(path).touch()
 
 # System and process information
 

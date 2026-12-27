@@ -232,6 +232,10 @@ static void make_dirs(char *args) {
 static void touch_file(char *args) {
     char *path = one_path(args);
     if (!path) return;
+    if (*path && separator(path[strlen(path) - 1]) && !directory(path)) {
+        error_msg("A trailing separator requires an existing directory.");
+        return;
+    }
     if (utime(path, NULL) == 0) return;
     if (errno != ENOENT) { file_error(path); return; }
     FILE *fp = fopen(path, "ab");
