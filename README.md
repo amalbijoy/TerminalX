@@ -1,6 +1,6 @@
 # TerminalX
 
-TerminalX is a command prompt for **Windows, Linux, and macOS**. The [Python edition](#python-edition) and [standalone C edition](#c-edition) share **43 built-in commands and 19 aliases**.
+TerminalX is a command prompt for **Windows, Linux, and macOS**. Both the [Python edition](#python-edition) and [standalone C edition](#c-edition) provide the same **43 built-in commands and 19 aliases**.
 
 Use Windows-style commands and Unix aliases in the same session. For example, `dir` and `ls` list the same files, and `type` and `cat` read the same text. Both lines below search for the same phrase and print each matching line with its filename and line number.
 
