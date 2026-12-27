@@ -399,8 +399,9 @@ static void transfer(CommandID id, char *args) {
             src = clean;
     }
     FileInfo st;
-    if ((id == TX_REN || (id == TX_MOVE && into_dir)) &&
-            (!tx_stat(dst, &st) || link_path(dst))) {
+    bool no_replace = id == TX_REN || (id == TX_MOVE && into_dir);
+    if ((no_replace && (!tx_stat(dst, &st) || link_path(dst))) ||
+            (id == TX_MOVE && !into_dir && link_path(dst) && tx_stat(dst, &st))) {
         error_msg(join("Destination already exists: ", dst));
         return;
     }
