@@ -11,6 +11,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections import deque
 from datetime import datetime
@@ -194,18 +195,56 @@ def _transfer_pair(args):
         raise ValueError("Source is not a directory.")
     return source, destination
 
+def _copy_file(source, destination):
+    """Publish a complete copy, including when a move crosses filesystems."""
+    if not os.path.isfile(source):
+        raise ValueError("Expected a regular source file.")
+    if os.path.isdir(destination):
+        destination = os.path.join(destination, os.path.basename(source))
+    if _is_link(destination):
+        try:
+            destination = str(Path(destination).resolve(strict=True))
+        except RuntimeError as exc:
+            raise ValueError("Cannot resolve destination link.") from exc
+    if os.path.exists(destination):
+        if not os.path.isfile(destination) or os.path.samefile(source, destination):
+            raise ValueError("Destination must be a different regular file.")
+        if not os.access(destination, os.W_OK):
+            raise PermissionError(f"Cannot write to {destination}")
+
+    # Keep the staging file on the target volume and close it before replacing
+    # the destination on Windows. Never truncate the old file in place.
+    staged = None
+    try:
+        with open(source, "rb") as reader, tempfile.NamedTemporaryFile(
+            dir=os.path.dirname(destination) or ".", prefix=".terminalx-", delete=False
+        ) as writer:
+            staged = writer.name
+            shutil.copyfileobj(reader, writer)
+            writer.flush()
+            os.fsync(writer.fileno())
+        shutil.copystat(source, staged)
+        os.replace(staged, destination)
+        staged = None
+    finally:
+        if staged is not None:
+            if os.name == "nt" and os.path.exists(staged):
+                os.chmod(staged, stat.S_IWRITE)
+            Path(staged).unlink(missing_ok=True)
+    return destination
+
 @_command("copy", "source destination", ("cp",))
 def cmd_copy(args):
     """Copy a file to another file or directory."""
     source, destination = _transfer_pair(args)
-    shutil.copy2(source, destination)
+    _copy_file(source, destination)
     print("1 file copied.")
 
 @_command("move", "source destination", ("mv",))
 def cmd_move(args):
     """Move a file or directory."""
     source, destination = _transfer_pair(args)
-    shutil.move(source, destination)
+    shutil.move(source, destination, copy_function=_copy_file)
     print("Move completed.")
 
 @_command("ren", "source newname", ("rename",))
