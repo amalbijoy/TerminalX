@@ -244,6 +244,14 @@ def cmd_copy(args):
 def cmd_move(args):
     """Move a file or directory."""
     source, destination = _transfer_pair(args)
+    # shutil.move tests exists() when moving into a directory, so it misses
+    # an existing entry whose link target is gone.
+    if os.path.isdir(destination):
+        child = os.path.join(destination, os.path.basename(_strip_trailing_separators(source)))
+        if os.path.lexists(child):
+            raise FileExistsError(f"Destination already exists: {child}")
+    elif _is_link(destination) and not os.path.exists(destination):
+        raise FileExistsError(f"Destination already exists: {destination}")
     shutil.move(source, destination, copy_function=_copy_file)
     print("Move completed.")
 
