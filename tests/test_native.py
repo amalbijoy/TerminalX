@@ -178,6 +178,15 @@ class NativeParity(unittest.TestCase):
                 self.assertIn(label, output)
             self.assertIn("still running", output)
 
+    def test_touch_respects_trailing_directory_separators(self):
+        invalid = ["touch draft/", 'touch "new file//"', "touch existing/"]
+        if WINDOWS:
+            invalid.append('touch "other\\"')
+        commands = invalid + ["touch ordinary", "touch existing"]
+        for output, files in self.run_both(commands, {"existing": b"keep"}, strict=False):
+            self.assertEqual(files, {"existing": b"keep", "ordinary": b""})
+            self.assertEqual(output.count("TOUCH:"), len(invalid))
+
     def test_trailing_separator_requires_a_directory_source(self):
         commands = ['copy "note file/" dest', 'move "note file//" dest',
                     'cp "note file/" other', 'mv "note file/" other']
