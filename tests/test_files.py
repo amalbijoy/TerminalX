@@ -63,15 +63,24 @@ class FileCommands(unittest.TestCase):
             self.run_line('del "*.txt"')
             remove.assert_called_once_with("*.txt")
 
+    def test_copy_failure_before_publish_keeps_previous_bytes(self):
+        Path("source").write_bytes(b"new bytes")
+        Path("keep").write_bytes(b"old bytes")
+        for operation in ("os.fsync", "shutil.copystat", "os.replace"):
+            with self.subTest(operation=operation), patch(operation, side_effect=OSError("failed")):
+                self.assertIn("failed", self.run_line("copy source keep"))
+                self.assertEqual(Path("keep").read_bytes(), b"old bytes")
+                self.assertEqual(set(os.listdir()), {"source", "keep"})
+
     def test_quotes_and_native_backslashes(self):
-        with patch("shutil.copy2") as copy:
+        with patch.object(tx, "_copy_file") as copy:
             self.run_line(r'cp "C:\My Files\test.txt" "D:\Backups\"')
             copy.assert_called_once_with(r"C:\My Files\test.txt", "D:\\Backups\\")
             self.run_line(r'cp "\\server\a b" "my #file"')
             copy.assert_called_with(r"\\server\a b", "my #file")
 
     def test_extra_arguments_never_truncate_destinations(self):
-        for command, operation in (("copy", "shutil.copy2"), ("mv", "shutil.move"),
+        for command, operation in (("copy", "TerminalX._copy_file"), ("mv", "shutil.move"),
                                    ("rename", "os.rename")):
             with self.subTest(command=command), patch(operation) as op:
                 self.assertIn("two arguments", self.run_line(command + " a b c"))

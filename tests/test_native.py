@@ -68,6 +68,49 @@ class NativeParity(unittest.TestCase):
             self.assertEqual(results[0][0], results[1][0])
         return results
 
+    @unittest.skipIf(WINDOWS, "requires POSIX file size limits")
+    def test_failed_copy_preserves_destination_and_removes_partial_files(self):
+        import resource
+        import signal
+
+        def limit_writes():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+        for command in self.editions:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                before = {"large": b"x" * 16384, "keep": b"original"}
+                for name, data in before.items():
+                    (root / name).write_bytes(data)
+                run = subprocess.run(command, cwd=root, preexec_fn=limit_writes,
+                                     input=b"copy large keep\ncp large new\nexit\n",
+                                     capture_output=True, check=True, timeout=15)
+                self.assertEqual(run.stdout.count(b"COPY:"), 2)
+                self.assertNotIn(b"1 file copied.", run.stdout)
+                self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
+
+    def test_successful_replacement_and_same_file_guard(self):
+        data = b"new\x00bytes" * 10000
+        for output, state in self.run_both(
+                ["cp src dest", "copy src folder", "cp src ./src"],
+                {"src": data, "dest": b"longer old text", "folder/src": b"old"},
+                ["folder"], strict=False):
+            self.assertEqual(output.count("1 file copied."), 2)
+            self.assertIn("COPY:", output)
+            self.assertEqual(state, {"src": data, "dest": data, "folder": None, "folder/src": data})
+
+    def test_copy_through_existing_destination_link(self):
+        def link(root):
+            try:
+                (root / "alias").symlink_to("target")
+            except (OSError, NotImplementedError):
+                self.skipTest("Cannot create links")
+        for output, state in self.run_both(["copy src alias"], {"src": b"ok", "target": b"old"},
+                                           setup=link):
+            self.assertIn("1 file copied.", output)
+            self.assertEqual(state, {"src": b"ok", "target": b"ok"})
+
     def test_help_catalog_including_every_alias(self):
         names = list(tx.COMMANDS) + list(tx.ALIASES)
         results = self.run_both(["help", "help no-such-builtin"] + ["help " + n for n in names])
