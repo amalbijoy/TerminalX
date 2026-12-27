@@ -238,10 +238,61 @@ static void touch_file(char *args) {
     if (!fp || fclose(fp)) file_error(path);
 }
 
+#ifdef _WIN32
+static bool copy_identity(const char *path, BY_HANDLE_FILE_INFORMATION *info, char *resolved) {
+    HANDLE file = CreateFileA(path, FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = GetFileInformationByHandle(file, info) && !(info->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    if (ok && resolved) {
+        DWORD size = GetFinalPathNameByHandleA(file, resolved, MAX_PATH, 0);
+        ok = size > 0 && size < MAX_PATH;
+    }
+    CloseHandle(file);
+    return ok;
+}
+#endif
+
+/* Publish only after every write succeeds. Staging beside the target keeps
+ * the final rename on one filesystem, even for a cross-volume move. */
 static bool copy_file(const char *src, const char *dst) {
 #ifdef _WIN32
-    if (CopyFileA(src, dst, FALSE)) return true;
-    error_msg("Unable to copy file.");
+    BY_HANDLE_FILE_INFORMATION from, to;
+    char target[MAX_PATH], parent[MAX_PATH], stage[MAX_PATH], *name = NULL;
+    if (!copy_identity(src, &from, NULL)) {
+        error_msg("Cannot read source file.");
+        return false;
+    }
+    DWORD attr = GetFileAttributesA(dst);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        bool link = (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if (!copy_identity(dst, &to, link ? target : NULL) ||
+            (from.dwVolumeSerialNumber == to.dwVolumeSerialNumber &&
+             from.nFileIndexHigh == to.nFileIndexHigh && from.nFileIndexLow == to.nFileIndexLow)) {
+            error_msg("Destination must be a different regular file.");
+            return false;
+        }
+        if (link) dst = target;
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        error_msg("Cannot access destination.");
+        return false;
+    }
+    DWORD length = GetFullPathNameA(dst, MAX_PATH, parent, &name);
+    if (!length || length >= MAX_PATH || !name || !*name) {
+        error_msg("Invalid destination.");
+        return false;
+    }
+    *name = '\0';
+    if (!GetTempFileNameA(parent, "txc", 0, stage)) {
+        error_msg("Cannot create temporary copy.");
+        return false;
+    }
+    if (CopyFileA(src, stage, FALSE) && !interrupted &&
+        MoveFileExA(stage, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    SetFileAttributesA(stage, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(stage);
+    error_msg("Unable to finish copy.");
     return false;
 #else
     int in = open(src, O_RDONLY | O_NONBLOCK);
@@ -252,17 +303,27 @@ static bool copy_file(const char *src, const char *dst) {
         close(in);
         return false;
     }
-    /* Compare open handles before truncating, including hard links. */
-    int out = open(dst, O_WRONLY | O_CREAT | O_NONBLOCK, 0600);
-    if (out < 0) { file_error(dst); close(in); return false; }
-    if (fstat(out, &b) || !S_ISREG(b.st_mode) || (a.st_dev == b.st_dev && a.st_ino == b.st_ino)) {
-        error_msg("Destination must be a different regular file.");
-        close(in);
-        close(out);
-        return false;
+    if (link_path(dst)) {
+        char *resolved = realpath(dst, NULL);
+        if (!resolved) { file_error(dst); close(in); return false; }
+        dst = duplicate(resolved);
+        free(resolved);
     }
-    bool ok = !ftruncate(out, 0);
-    int saved_errno = ok ? 0 : errno;
+    if (!stat(dst, &b)) {
+        if (!S_ISREG(b.st_mode) || (a.st_dev == b.st_dev && a.st_ino == b.st_ino)) {
+            error_msg("Destination must be a different regular file.");
+            close(in);
+            return false;
+        }
+        if (access(dst, W_OK)) { file_error(dst); close(in); return false; }
+    } else if (errno != ENOENT) {
+        file_error(dst); close(in); return false;
+    }
+    char *stage = join(slice(dst, (size_t)(base_name(dst) - dst)), ".terminalx-XXXXXX");
+    int out = mkstemp(stage);
+    if (out < 0) { file_error(dst); close(in); return false; }
+    bool ok = true;
+    int saved_errno = 0;
     char buffer[65536];
     while (ok && !interrupted) {
         ssize_t n = read(in, buffer, sizeof(buffer));
@@ -290,13 +351,17 @@ static bool copy_file(const char *src, const char *dst) {
 #else
         struct timespec stamps[] = {a.st_atim, a.st_mtim};
 #endif
-        ok = !fchmod(out, (mode_t)(a.st_mode & 0777)) && !futimens(out, stamps);
+        ok = !fchmod(out, (mode_t)(a.st_mode & 0777)) && !futimens(out, stamps) && !fsync(out);
         if (!ok) saved_errno = errno;
     }
     if (close(out) && ok) { saved_errno = errno; ok = false; }
     close(in);
-    if (!ok) { errno = saved_errno; file_error(dst); }
-    return ok && !interrupted;
+    if (ok && !interrupted && !rename(stage, dst)) return true;
+    if (ok) saved_errno = interrupted ? EINTR : errno;
+    unlink(stage);
+    errno = saved_errno;
+    file_error(dst);
+    return false;
 #endif
 }
 
