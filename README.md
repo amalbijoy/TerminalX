@@ -1,4 +1,4 @@
-# TerminalX:
+# TerminalX
 
 TerminalX is a command prompt for **Windows, Linux, and macOS**. Both the [Python edition](#python-edition) and [standalone C edition](#c-edition) provide the same **43 built-in commands and 19 aliases**.
 
