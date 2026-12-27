@@ -111,6 +111,30 @@ class NativeParity(unittest.TestCase):
             self.assertIn("1 file copied.", output)
             self.assertEqual(state, {"src": b"ok", "target": b"ok"})
 
+    def test_move_preserves_dangling_links_and_sources(self):
+        for command in self.editions:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "dir").mkdir()
+                (root / "note").write_bytes(b"keep")
+                (root / "docs").mkdir()
+                (root / "docs" / "item").touch()
+                links = [root / "dir" / "note", root / "dir" / "docs", root / "alias"]
+                try:
+                    for link in links:
+                        link.symlink_to("missing")
+                except (OSError, NotImplementedError):
+                    self.skipTest("Cannot create links")
+                targets = [os.readlink(link) for link in links]
+                run = subprocess.run(command, cwd=root, capture_output=True, check=True,
+                                     input=b"move note dir\nmv docs/ dir\nmv note alias\nexit\n",
+                                     timeout=15)
+                self.assertEqual(run.stdout.count(b"MOVE:"), 3)
+                self.assertNotIn(b"Move completed.", run.stdout)
+                self.assertEqual((root / "note").read_bytes(), b"keep")
+                self.assertTrue((root / "docs" / "item").is_file())
+                self.assertEqual([os.readlink(link) for link in links], targets)
+
     def test_help_catalog_including_every_alias(self):
         names = list(tx.COMMANDS) + list(tx.ALIASES)
         results = self.run_both(["help", "help no-such-builtin"] + ["help " + n for n in names])
