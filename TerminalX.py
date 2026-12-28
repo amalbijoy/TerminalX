@@ -252,6 +252,9 @@ def cmd_move(args):
             raise FileExistsError(f"Destination already exists: {child}")
     elif _is_link(destination) and not os.path.exists(destination):
         raise FileExistsError(f"Destination already exists: {destination}")
+    elif os.path.lexists(destination) and os.path.samestat(os.lstat(source), os.lstat(destination)):
+        # A rename between hard links can succeed without removing either name.
+        raise ValueError("Source and destination are the same file.")
     shutil.move(source, destination, copy_function=_copy_file)
     print("Move completed.")
 
@@ -322,10 +325,14 @@ def cmd_tail(args):
 def cmd_touch(args):
     """Create an empty file or update its modification time."""
     path = _path(args)
-    # pathlib discards a trailing separator before it reaches the OS.
-    if path[-1] in (os.sep, os.altsep) and not os.path.isdir(path):
-        raise ValueError("A trailing separator requires an existing directory.")
-    Path(path).touch()
+    # Preserve the literal path. Normalizing "file/." would touch "file".
+    if (path[-1] in (os.sep, os.altsep) or os.path.basename(path) == os.curdir) and not os.path.isdir(path):
+        raise ValueError("This path requires an existing directory.")
+    try:
+        os.utime(path, None)
+    except FileNotFoundError:
+        with open(path, "ab"):
+            pass
 
 # System and process information
 

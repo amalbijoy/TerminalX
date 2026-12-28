@@ -232,8 +232,9 @@ static void make_dirs(char *args) {
 static void touch_file(char *args) {
     char *path = one_path(args);
     if (!path) return;
-    if (*path && separator(path[strlen(path) - 1]) && !directory(path)) {
-        error_msg("A trailing separator requires an existing directory.");
+    if (*path && (separator(path[strlen(path) - 1]) || !strcmp(base_name(path), ".")) &&
+            !directory(path)) {
+        error_msg("This path requires an existing directory.");
         return;
     }
     if (utime(path, NULL) == 0) return;
@@ -380,6 +381,21 @@ static char *strip_trailing_seps(const char *path) {
     return slice(path, n);
 }
 
+/* Compare directory entries without mistaking a symlink for its target. */
+static bool same_move_entry(const char *src, const char *dst) {
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION a, b;
+    return !link_path(src) && !link_path(dst) &&
+           copy_identity(src, &a, NULL) && copy_identity(dst, &b, NULL) &&
+           a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+           a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+#else
+    struct stat a, b;
+    return !lstat(src, &a) && !lstat(dst, &b) &&
+           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#endif
+}
+
 static void transfer(CommandID id, char *args) {
     char *src, *dst;
     if (!pair(args, &src, &dst)) return;
@@ -407,6 +423,10 @@ static void transfer(CommandID id, char *args) {
     }
     if (id == TX_COPY) {
         if (copy_file(src, dst)) puts("1 file copied.");
+        return;
+    }
+    if (id == TX_MOVE && same_move_entry(src, dst)) {
+        error_msg("Source and destination are the same file.");
         return;
     }
     if (rename(src, dst)) {
