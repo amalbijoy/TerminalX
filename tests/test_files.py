@@ -130,6 +130,19 @@ class FileCommands(unittest.TestCase):
             self.assertFalse(Path("out").exists())
             self.assertFalse(Path("dest/alias").exists())
 
+    def test_file_move_fallback_never_writes_through_link(self):
+        Path("source").write_bytes(b"new")
+        Path("target").write_bytes(b"old")
+        try:
+            Path("alias").symlink_to("target")
+        except (NotImplementedError, OSError):
+            self.skipTest("File symlinks are unavailable")
+        with patch("os.rename", side_effect=OSError(errno.EXDEV, "cross-device")):
+            self.assertIn("destination link", self.run_line("move source alias"))
+        self.assertTrue(Path("alias").is_symlink())
+        self.assertEqual(Path("source").read_bytes(), b"new")
+        self.assertEqual(Path("target").read_bytes(), b"old")
+
     def test_directory_move_only_falls_back_between_filesystems(self):
         Path("docs").mkdir()
         Path("docs/note").write_bytes(b"keep")
@@ -199,7 +212,7 @@ class FileCommands(unittest.TestCase):
         Path("lines").write_text("\n".join(str(i) for i in range(21)), encoding="utf-8")
         self.assertEqual(self.run_line("head lines").splitlines(), list(map(str, range(10))))
         self.assertEqual(self.run_line("tail lines").splitlines(), list(map(str, range(11, 21))))
-        with patch("builtins.input", return_value="") as pause:
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", return_value="") as pause:
             self.assertEqual(len(self.run_line("more lines").splitlines()), 21)
             pause.assert_called_once()
         Path("unsorted").write_text("z\na", encoding="utf-8")

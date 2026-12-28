@@ -52,7 +52,8 @@ static void text_file(CommandID id, char *args) {
         size_t old = line->len;
         if (!read_line(fp, line)) { line->len = old; break; }
         if (!valid_utf8(line)) { error_msg("Invalid UTF-8 text."); ok = false; break; }
-        if (id == TX_MORE && count && count % 20 == 0 && !ask("-- More --", &answer)) break;
+        if (id == TX_MORE && count && count % 20 == 0 &&
+                isatty(fileno(stdin)) && !ask("-- More --", &answer)) break;
         count++;
         if (id == TX_TAIL) continue;
         if (id == TX_SORT) {

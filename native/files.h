@@ -261,7 +261,7 @@ static bool copy_identity(const char *path, BY_HANDLE_FILE_INFORMATION *info, ch
 
 /* Publish only after every write succeeds. Staging beside the target keeps
  * the final rename on one filesystem, even for a cross-volume move. */
-static bool copy_file(const char *src, const char *dst) {
+static bool copy_file(const char *src, const char *dst, bool follow_destination) {
 #ifdef _WIN32
     BY_HANDLE_FILE_INFORMATION from, to;
     char target[MAX_PATH], parent[MAX_PATH], stage[MAX_PATH], *name = NULL;
@@ -272,6 +272,10 @@ static bool copy_file(const char *src, const char *dst) {
     DWORD attr = GetFileAttributesA(dst);
     if (attr != INVALID_FILE_ATTRIBUTES) {
         bool link = (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if (link && !follow_destination) {
+            error_msg(join("Cannot move through a destination link: ", dst));
+            return false;
+        }
         if (!copy_identity(dst, &to, link ? target : NULL) ||
             (from.dwVolumeSerialNumber == to.dwVolumeSerialNumber &&
              from.nFileIndexHigh == to.nFileIndexHigh && from.nFileIndexLow == to.nFileIndexLow)) {
@@ -309,6 +313,11 @@ static bool copy_file(const char *src, const char *dst) {
         return false;
     }
     if (link_path(dst)) {
+        if (!follow_destination) {
+            error_msg(join("Cannot move through a destination link: ", dst));
+            close(in);
+            return false;
+        }
         char *resolved = realpath(dst, NULL);
         if (!resolved) { file_error(dst); close(in); return false; }
         dst = duplicate(resolved);
@@ -422,7 +431,7 @@ static void transfer(CommandID id, char *args) {
         return;
     }
     if (id == TX_COPY) {
-        if (copy_file(src, dst)) puts("1 file copied.");
+        if (copy_file(src, dst, true)) puts("1 file copied.");
         return;
     }
     if (id == TX_MOVE && same_move_entry(src, dst)) {
@@ -436,7 +445,7 @@ static void transfer(CommandID id, char *args) {
             file_error(src);
             return;
         }
-        if (!copy_file(src, dst)) return;
+        if (!copy_file(src, dst, false)) return;
         if (unlink(src)) { file_error(src); return; }
     }
     puts(id == TX_MOVE ? "Move completed." : "Rename completed.");
