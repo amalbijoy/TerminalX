@@ -196,13 +196,15 @@ def _transfer_pair(args):
         raise ValueError("Source is not a directory.")
     return source, destination
 
-def _copy_file(source, destination):
+def _copy_file(source, destination, *, follow_destination=True):
     """Publish a complete copy, including when a move crosses filesystems."""
     if not os.path.isfile(source):
         raise ValueError("Expected a regular source file.")
     if os.path.isdir(destination):
         destination = os.path.join(destination, os.path.basename(source))
     if _is_link(destination):
+        if not follow_destination:
+            raise FileExistsError(f"Cannot move through a destination link: {destination}")
         try:
             destination = str(Path(destination).resolve(strict=True))
         except RuntimeError as exc:
@@ -241,6 +243,10 @@ def cmd_copy(args):
     _copy_file(source, destination)
     print("1 file copied.")
 
+def _copy_for_move(source, destination):
+    # Rename replaces the link itself. A fallback copy must never write through it.
+    return _copy_file(source, destination, follow_destination=False)
+
 @_command("move", "source destination", ("mv",))
 def cmd_move(args):
     """Move a file or directory."""
@@ -275,9 +281,9 @@ def cmd_move(args):
         except OSError as exc:
             if exc.errno != errno.EXDEV:
                 raise
-            shutil.move(source, target, copy_function=_copy_file)
+            shutil.move(source, target, copy_function=_copy_for_move)
     else:
-        shutil.move(source, destination, copy_function=_copy_file)
+        shutil.move(source, destination, copy_function=_copy_for_move)
     print("Move completed.")
 
 @_command("ren", "source newname", ("rename",))
@@ -327,7 +333,7 @@ def cmd_more(args):
     """Display a text file one page at a time."""
     with open(_path(args), encoding="utf-8") as stream:
         for number, line in enumerate(stream):
-            if number and number % 20 == 0:
+            if number and number % 20 == 0 and sys.stdin.isatty():
                 input("-- More --")
             print(line, end="")
 

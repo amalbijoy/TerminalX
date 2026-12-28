@@ -165,11 +165,37 @@ class NativeParity(unittest.TestCase):
         self.assertIn("log file:2:Hello World!", out)
         self.assertIn("[end of file]", out)
 
+    @unittest.skipUnless(os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK),
+                         "requires a second writable filesystem")
+    def test_cross_device_move_preserves_destination_link_and_both_files(self):
+        for command in self.editions:
+            with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory(dir="/dev/shm") as dst:
+                if os.stat(src).st_dev == os.stat(dst).st_dev:
+                    self.skipTest("Both temporary directories are on the same filesystem")
+                source, target, link = Path(src, "source"), Path(dst, "target"), Path(dst, "link")
+                source.write_bytes(b"new")
+                target.write_bytes(b"old")
+                link.symlink_to("target")
+                run = subprocess.run(command, input=f'move source "{link}"\nexit\n', text=True,
+                                     capture_output=True, cwd=src, timeout=20, check=True)
+                self.assertIn("destination link", run.stdout)
+                self.assertNotIn("Move completed", run.stdout)
+                self.assertEqual(os.readlink(link), "target")
+                self.assertEqual(target.read_bytes(), b"old")
+                self.assertEqual(source.read_bytes(), b"new")
+
+    def test_more_does_not_consume_piped_commands(self):
+        for out, _ in self.run_both(["more data", "echo first", "echo second"], {"data": b"line\n" * 41}):
+            self.assertNotIn("-- More --", out)
+            self.assertEqual(out.count("line\n"), 41)
+            self.assertIn("first", out)
+            self.assertIn("second", out)
+
     def test_text_paging_tail_ring_and_nul_bytes(self):
         for n in (0, 10, 11, 21, 40):
             with self.subTest(lines=n):
                 text = "\n".join("line " + str(i) for i in range(n))
-                lines = ["head data", "tail data", "more data"] + [""] * (max(n - 1, 0) // 20)
+                lines = ["head data", "tail data", "more data"]
                 self.run_both(lines + ["type other"], {"data": text.encode(), "other": b"a\x00b\n"})
 
     def test_long_input_echo_state_and_noninteractive_display(self):
