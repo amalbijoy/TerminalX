@@ -211,6 +211,34 @@ class NativeParity(unittest.TestCase):
             self.assertEqual(files, {"existing": b"keep", "ordinary": b""})
             self.assertEqual(output.count("TOUCH:"), len(invalid))
 
+    def test_touch_preserves_files_when_dot_requires_a_directory(self):
+        for command in self.editions:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as folder:
+                existing = Path(folder) / "existing"
+                existing.write_bytes(b"keep")
+                os.utime(existing, (1280000000, 1280000000))
+                before = existing.stat().st_mtime_ns
+                run = subprocess.run(command, cwd=folder, capture_output=True, check=True,
+                                     input=b"touch draft/.\ntouch existing/.\ntouch ./ok\nexit\n",
+                                     timeout=15)
+                self.assertEqual(run.stdout.count(b"TOUCH:"), 2)
+                self.assertEqual(existing.stat().st_mtime_ns, before)
+                self.assertFalse((Path(folder) / "draft").exists())
+                self.assertTrue((Path(folder) / "ok").is_file())
+
+    def test_move_refuses_another_name_for_the_same_file(self):
+        def hard_link(root):
+            try:
+                os.link(root / "source", root / "alias")
+            except (OSError, NotImplementedError):
+                self.skipTest("Cannot create hard links")
+
+        for out, state in self.run_both(["move source alias", "mv source ./source"],
+                                        {"source": b"data"}, setup=hard_link):
+            self.assertEqual(out.count("MOVE: Source and destination are the same file."), 2)
+            self.assertNotIn("Move completed.", out)
+            self.assertEqual(state, {"source": b"data", "alias": b"data"})
+
     def test_trailing_separator_requires_a_directory_source(self):
         commands = ['copy "note file/" dest', 'move "note file//" dest',
                     'cp "note file/" other', 'mv "note file/" other']
