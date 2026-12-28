@@ -1,5 +1,6 @@
 """TerminalX, a cross-platform terminal with CMD-style built-ins."""
 
+import errno
 import getpass
 import glob
 import os
@@ -244,18 +245,39 @@ def cmd_copy(args):
 def cmd_move(args):
     """Move a file or directory."""
     source, destination = _transfer_pair(args)
+    directory = os.path.isdir(source)
+    if directory:
+        clean = _strip_trailing_separators(source)
+        if os.path.basename(clean) in ("", os.curdir, os.pardir):
+            raise ValueError("Specify a named directory to move.")
+        if source != clean and _is_link(clean):
+            raise ValueError("Remove the trailing separator to move the link itself.")
+        source = clean
+    target = destination
     # shutil.move tests exists() when moving into a directory, so it misses
     # an existing entry whose link target is gone.
     if os.path.isdir(destination):
-        child = os.path.join(destination, os.path.basename(_strip_trailing_separators(source)))
-        if os.path.lexists(child):
-            raise FileExistsError(f"Destination already exists: {child}")
+        if directory and os.path.samefile(source, destination):
+            raise ValueError("Cannot move a directory onto itself.")
+        target = os.path.join(destination, os.path.basename(source))
+        if os.path.lexists(target):
+            raise FileExistsError(f"Destination already exists: {target}")
     elif _is_link(destination) and not os.path.exists(destination):
         raise FileExistsError(f"Destination already exists: {destination}")
     elif os.path.lexists(destination) and os.path.samestat(os.lstat(source), os.lstat(destination)):
         # A rename between hard links can succeed without removing either name.
         raise ValueError("Source and destination are the same file.")
-    shutil.move(source, destination, copy_function=_copy_file)
+    if directory:
+        # shutil.move can copy and recursively remove the source after *any*
+        # rename error. Only crossing filesystems calls for that fallback.
+        try:
+            os.rename(source, target)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            shutil.move(source, target, copy_function=_copy_file)
+    else:
+        shutil.move(source, destination, copy_function=_copy_file)
     print("Move completed.")
 
 @_command("ren", "source newname", ("rename",))
