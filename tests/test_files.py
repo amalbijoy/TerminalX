@@ -1,6 +1,7 @@
 """Uses Filesystem regressions to use mocks for deletion and making an isolated working tree."""
 
 import contextlib
+import errno
 import io
 import os
 import tempfile
@@ -101,6 +102,45 @@ class FileCommands(unittest.TestCase):
         self.assertIn("report v2.txt", self.run_line("ls"))
         self.assertEqual("one\ntwo\n", self.run_line('cat "report v2.txt"'))
         self.assertIn("report.txt", self.run_line('dir "my notes"'))
+
+    def test_directory_self_move_and_dot_sources_preserve_contents(self):
+        Path("docs/sub").mkdir(parents=True)
+        marker = Path("docs/note")
+        marker.write_bytes(b"keep")
+        for line in ("move docs docs", "move docs ./docs", "move docs/. out",
+                     "move docs/sub/.. out", "move docs/ docs/sub"):
+            with self.subTest(line=line):
+                self.assertIn("MOVE:", self.run_line(line))
+                self.assertEqual(marker.read_bytes(), b"keep")
+                self.assertFalse(Path("out").exists())
+                self.assertFalse(Path("docs/sub/docs").exists())
+
+    def test_directory_link_with_trailing_separator_cannot_empty_target(self):
+        Path("docs").mkdir()
+        Path("docs/note").write_bytes(b"keep")
+        Path("dest").mkdir()
+        try:
+            Path("alias").symlink_to("docs", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory symlinks are unavailable")
+        for line in ("move alias/ out", "move alias/ dest", "move alias alias"):
+            self.assertIn("MOVE:", self.run_line(line))
+            self.assertTrue(Path("alias").is_symlink())
+            self.assertEqual(Path("docs/note").read_bytes(), b"keep")
+            self.assertFalse(Path("out").exists())
+            self.assertFalse(Path("dest/alias").exists())
+
+    def test_directory_move_only_falls_back_between_filesystems(self):
+        Path("docs").mkdir()
+        Path("docs/note").write_bytes(b"keep")
+        with patch("os.rename", side_effect=PermissionError(errno.EACCES, "denied")):
+            self.assertIn("MOVE:", self.run_line("move docs out"))
+        self.assertFalse(Path("out").exists())
+        self.assertEqual(Path("docs/note").read_bytes(), b"keep")
+        with patch("os.rename", side_effect=OSError(errno.EXDEV, "cross-device")):
+            self.assertIn("Move completed", self.run_line("move docs/ out"))
+        self.assertEqual(Path("out/note").read_bytes(), b"keep")
+        self.assertFalse(Path("docs").exists())
 
     def test_rename_preserves_directory_and_existing_contents(self):
         Path("sub").mkdir()
