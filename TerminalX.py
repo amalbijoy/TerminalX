@@ -113,6 +113,14 @@ def _strip_trailing_separators(path):
     stripped = tail.rstrip(seps)
     return drive + (stripped or tail[:1])
 
+def _entry_path(path):
+    # A trailing separator or /. names the same directory entry. Preserve
+    # intermediate components so that symlinks followed by .. keep their meaning.
+    path = _strip_trailing_separators(path)
+    while os.path.basename(path) == os.curdir and os.path.dirname(path):
+        path = _strip_trailing_separators(os.path.dirname(path))
+    return path
+
 def _pair(text):
     fields = _arguments(text)
     if len(fields) != 2 or not all(fields):
@@ -247,6 +255,36 @@ def _copy_for_move(source, destination):
     # Rename replaces the link itself. A fallback copy must never write through it.
     return _copy_file(source, destination, follow_destination=False)
 
+def _move_file_across_devices(source, target):
+    # Hold on to the old file until deleting the source succeeds. If the
+    # filesystem cannot preserve it, fail before touching the destination.
+    backup_dir = backup = None
+    if os.path.isfile(target) and not _is_link(target):
+        backup_dir = tempfile.mkdtemp(dir=os.path.dirname(target) or ".", prefix=".terminalx-")
+        backup = os.path.join(backup_dir, "original")
+        try:
+            os.link(target, backup)
+        except OSError:
+            os.rmdir(backup_dir)
+            raise
+    try:
+        _copy_for_move(source, target)
+        try:
+            os.unlink(source)
+        except OSError:
+            if backup is None:
+                os.unlink(target)
+            else:
+                # Leave the backup recoverable if restoring it also fails.
+                saved, backup = backup, None
+                os.replace(saved, target)
+            raise
+    finally:
+        if backup is not None:
+            os.unlink(backup)
+        if backup_dir and not os.path.exists(os.path.join(backup_dir, "original")):
+            os.rmdir(backup_dir)
+
 @_command("move", "source destination", ("mv",))
 def cmd_move(args):
     """Move a file or directory."""
@@ -273,17 +311,17 @@ def cmd_move(args):
     elif os.path.lexists(destination) and os.path.samestat(os.lstat(source), os.lstat(destination)):
         # A rename between hard links can succeed without removing either name.
         raise ValueError("Source and destination are the same file.")
-    if directory:
-        # shutil.move can copy and recursively remove the source after *any*
-        # rename error. Only crossing filesystems calls for that fallback.
-        try:
-            os.rename(source, target)
-        except OSError as exc:
-            if exc.errno != errno.EXDEV:
-                raise
+    # shutil.move falls back to copying even on permission errors. An
+    # ordinary failed rename must never publish a copy over the target.
+    try:
+        os.rename(source, target)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        if directory or _is_link(source):
             shutil.move(source, target, copy_function=_copy_for_move)
-    else:
-        shutil.move(source, destination, copy_function=_copy_for_move)
+        else:
+            _move_file_across_devices(source, target)
     print("Move completed.")
 
 @_command("ren", "source newname", ("rename",))
@@ -593,11 +631,7 @@ def _is_directory(entry):
 def cmd_tree(args):
     """List the directory tree without following links."""
     root = _path(args) if args else CURRENT_DIR
-    # Inspect the entry itself even for paths ending in a separator or /.
-    entry_path = _strip_trailing_separators(root)
-    while os.path.basename(entry_path) == os.curdir and os.path.dirname(entry_path):
-        entry_path = _strip_trailing_separators(os.path.dirname(entry_path))
-    if _is_link(entry_path):
+    if _is_link(_entry_path(root)):
         print(root)
         return
     if not os.path.isdir(root):
@@ -638,7 +672,7 @@ def cmd_attrib(args):
         if not info.st_mode & stat.S_IWRITE:
             attrs += "R"
         if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN
-                or os.path.basename(_strip_trailing_separators(path)).startswith(".")):
+                or os.path.basename(_entry_path(path)).startswith(".")):
             attrs += "H"
         print(f"{attrs:<10} {path}")
 

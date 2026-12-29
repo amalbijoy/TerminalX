@@ -47,6 +47,17 @@ static char *strip_trailing_seps(const char *path) {
     return slice(path, n);
 }
 
+static char *entry_path(const char *root) {
+    /* A trailing slash or /. makes lstat follow the final directory link. */
+    char *entry = strip_trailing_seps(root);
+    size_t len = strlen(entry);
+    while (len >= 2 && entry[len-1] == '.' && separator(entry[len-2])) {
+        entry[--len] = '\0';
+        while (len > 1 && separator(entry[len-1])) entry[--len] = '\0';
+    }
+    return entry;
+}
+
 static char *path_join(const char *dir, const char *name) {
     if (!*dir || separator(dir[strlen(dir)-1])) return join(dir, name);
     return join(join(dir, SEP), name);
@@ -117,7 +128,7 @@ static void list_dir(char *args, bool attributes) {
         bool folder = S_ISDIR(st.st_mode);
         if (attributes) {
             char flags[4] = {0};
-            bool hidden = *base_name(strip_trailing_seps(name)) == '.';
+            bool hidden = *base_name(entry_path(name)) == '.';
 #ifdef _WIN32
             DWORD attr = GetFileAttributesA(path);
             if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN) != 0) hidden = true;
@@ -156,13 +167,7 @@ typedef struct Node {
 static void tree(char *args) {
     char *root = *args ? one_path(args) : cwd();
     if (!root) return;
-    /* A trailing slash or /. makes lstat follow the final directory link. */
-    char *entry = strip_trailing_seps(root);
-    size_t len = strlen(entry);
-    while (len >= 2 && entry[len-1] == '.' && separator(entry[len-2])) {
-        entry[--len] = '\0';
-        while (len > 1 && separator(entry[len-1])) entry[--len] = '\0';
-    }
+    char *entry = entry_path(root);
     if (link_path(entry)) { puts(root); return; }
     if (!directory(root)) { error_msg(root); return; }
     Node start = {root, NULL, true, true, NULL}, *stack = &start;

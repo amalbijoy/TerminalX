@@ -327,6 +327,12 @@ class NativeParity(unittest.TestCase):
         for out, _ in self.run_both(lines, directories=[".hidden"]):
             self.assertEqual(out.count("DH         .hidden"), 3)
 
+    def test_attrib_uses_the_directory_name_before_current_directory_suffixes(self):
+        lines = ["attrib visible/.", "attrib visible//././", "attrib .hidden/."]
+        for out, _ in self.run_both(lines, directories=["visible", ".hidden"]):
+            self.assertEqual(out.count("D          visible"), 2)
+            self.assertIn("DH         .hidden", out)
+
     def test_no_traversal_through_symlinks(self):
         def link(root):
             try:
