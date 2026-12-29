@@ -302,9 +302,9 @@ class NativeParity(unittest.TestCase):
                     (root / "alias").symlink_to("docs", target_is_directory=True)
                 except (NotImplementedError, OSError):
                     self.skipTest("Cannot create directory links")
-                run = subprocess.run(command, input="move alias/ out\nmv alias// renamed\nexit\n",
-                                     text=True, capture_output=True, check=True, cwd=root, timeout=20)
-                self.assertEqual(run.stdout.count("Remove the trailing separator"), 2)
+                run = subprocess.run(command, input=b"move alias/ out\nmv alias// renamed\nexit\n",
+                                     capture_output=True, check=True, cwd=root, timeout=20)
+                self.assertEqual(run.stdout.count(b"Remove the trailing separator"), 2)
                 self.assertTrue((root / "alias").is_symlink())
                 self.assertTrue((root / "alias").samefile(root / "docs"))
                 self.assertFalse(os.path.lexists(root / "out/alias"))
