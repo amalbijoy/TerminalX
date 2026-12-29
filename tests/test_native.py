@@ -292,6 +292,41 @@ class NativeParity(unittest.TestCase):
             self.assertIn("|-- sub", out)
             self.assertIn("D          folder", out)
 
+    def test_move_keeps_a_directory_link_with_a_trailing_separator_in_place(self):
+        for command in self.editions:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "docs").mkdir()
+                (root / "out").mkdir()
+                try:
+                    (root / "alias").symlink_to("docs", target_is_directory=True)
+                except (NotImplementedError, OSError):
+                    self.skipTest("Cannot create directory links")
+                run = subprocess.run(command, input=b"move alias/ out\nmv alias// renamed\nexit\n",
+                                     capture_output=True, check=True, cwd=root, timeout=20)
+                self.assertEqual(run.stdout.count(b"Remove the trailing separator"), 2)
+                self.assertTrue((root / "alias").is_symlink())
+                self.assertTrue((root / "alias").samefile(root / "docs"))
+                self.assertFalse(os.path.lexists(root / "out/alias"))
+                self.assertFalse(os.path.lexists(root / "renamed"))
+
+    def test_tree_treats_a_link_at_the_root_as_a_leaf(self):
+        def setup(root):
+            try:
+                (root / "alias").symlink_to("docs", target_is_directory=True)
+            except (NotImplementedError, OSError):
+                self.skipTest("Cannot create directory links")
+
+        lines = ["tree alias", "tree alias/", "tree alias//./."]
+        for out, _ in self.run_both(lines, {"docs/marker": b"keep"}, ["docs"], setup=setup):
+            self.assertEqual(out.count("alias"), 3)
+            self.assertNotIn("marker", out)
+
+    def test_attrib_hidden_directory_with_trailing_separators(self):
+        lines = ["attrib .hidden", "attrib .hidden/", "attrib .hidden//"]
+        for out, _ in self.run_both(lines, directories=[".hidden"]):
+            self.assertEqual(out.count("DH         .hidden"), 3)
+
     def test_no_traversal_through_symlinks(self):
         def link(root):
             try:

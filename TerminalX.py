@@ -593,6 +593,13 @@ def _is_directory(entry):
 def cmd_tree(args):
     """List the directory tree without following links."""
     root = _path(args) if args else CURRENT_DIR
+    # Inspect the entry itself even for paths ending in a separator or /.
+    entry_path = _strip_trailing_separators(root)
+    while os.path.basename(entry_path) == os.curdir and os.path.dirname(entry_path):
+        entry_path = _strip_trailing_separators(os.path.dirname(entry_path))
+    if _is_link(entry_path):
+        print(root)
+        return
     if not os.path.isdir(root):
         raise NotADirectoryError(root)
     # Keep a stack instead of consuming one Python call frame per directory.
@@ -631,7 +638,7 @@ def cmd_attrib(args):
         if not info.st_mode & stat.S_IWRITE:
             attrs += "R"
         if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN
-                or os.path.basename(path).startswith(".")):
+                or os.path.basename(_strip_trailing_separators(path)).startswith(".")):
             attrs += "H"
         print(f"{attrs:<10} {path}")
 
