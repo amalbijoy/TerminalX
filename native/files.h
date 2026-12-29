@@ -36,6 +36,17 @@ static const char *base_name(const char *path) {
     return name;
 }
 
+static char *strip_trailing_seps(const char *path) {
+    size_t n = strlen(path);
+    size_t min_len = 1;
+#ifdef _WIN32
+    if (isalpha((unsigned char)path[0]) && path[1] == ':')
+        min_len = separator(path[2]) ? 3 : 2;
+#endif
+    while (n > min_len && separator(path[n - 1])) n--;
+    return slice(path, n);
+}
+
 static char *path_join(const char *dir, const char *name) {
     if (!*dir || separator(dir[strlen(dir)-1])) return join(dir, name);
     return join(join(dir, SEP), name);
@@ -106,7 +117,7 @@ static void list_dir(char *args, bool attributes) {
         bool folder = S_ISDIR(st.st_mode);
         if (attributes) {
             char flags[4] = {0};
-            bool hidden = *base_name(name) == '.';
+            bool hidden = *base_name(strip_trailing_seps(name)) == '.';
 #ifdef _WIN32
             DWORD attr = GetFileAttributesA(path);
             if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN) != 0) hidden = true;
@@ -145,6 +156,14 @@ typedef struct Node {
 static void tree(char *args) {
     char *root = *args ? one_path(args) : cwd();
     if (!root) return;
+    /* A trailing slash or /. makes lstat follow the final directory link. */
+    char *entry = strip_trailing_seps(root);
+    size_t len = strlen(entry);
+    while (len >= 2 && entry[len-1] == '.' && separator(entry[len-2])) {
+        entry[--len] = '\0';
+        while (len > 1 && separator(entry[len-1])) entry[--len] = '\0';
+    }
+    if (link_path(entry)) { puts(root); return; }
     if (!directory(root)) { error_msg(root); return; }
     Node start = {root, NULL, true, true, NULL}, *stack = &start;
     while (stack && !interrupted) {
@@ -379,17 +398,6 @@ static bool copy_file(const char *src, const char *dst, bool follow_destination)
 #endif
 }
 
-static char *strip_trailing_seps(const char *path) {
-    size_t n = strlen(path);
-    size_t min_len = 1;
-#ifdef _WIN32
-    if (isalpha((unsigned char)path[0]) && path[1] == ':')
-        min_len = separator(path[2]) ? 3 : 2;
-#endif
-    while (n > min_len && separator(path[n - 1])) n--;
-    return slice(path, n);
-}
-
 /* Compare directory entries without mistaking a symlink for its target. */
 static bool same_move_entry(const char *src, const char *dst) {
 #ifdef _WIN32
@@ -411,6 +419,10 @@ static void transfer(CommandID id, char *args) {
     char *clean = strip_trailing_seps(src);
     if (id != TX_REN && strcmp(clean, src) && !directory(clean)) {
         error_msg("Source is not a directory.");
+        return;
+    }
+    if (id == TX_MOVE && strcmp(clean, src) && link_path(clean)) {
+        error_msg("Remove the trailing separator to move the link itself.");
         return;
     }
     bool into_dir = id != TX_REN && directory(dst);

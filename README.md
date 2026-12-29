@@ -83,7 +83,8 @@ Aliases appear in parentheses. Command names are case-insensitive.
 ## Behavior and limits
 
 - **Paths and searches.** Use double quotes around paths or phrases containing spaces. Built-ins preserve Windows backslashes. `grep` searches for literal text and ignores case.
-- **Directory moves in Python.** Use a named directory as the source. To move a symbolic link itself, omit the trailing slash. Moving a directory onto itself is rejected. Directory moves fall back to copying and removing the source only when crossing filesystems.
+- **Directory links.** Both editions refuse to move a directory link with a trailing separator. To move the link itself, omit the trailing slash. `tree` lists a link supplied as its root without traversing it.
+- **Directory moves in Python.** Use a named directory as the source. Moving a directory onto itself is rejected. Directory moves fall back to copying and removing the source only when crossing filesystems.
 - **Moving files.** When a move needs to copy across filesystems, both editions refuse a symbolic link as the destination file. The source, link and linked file stay intact.
 - **Paging.** `more` pauses every 20 lines on interactive input. Piped scripts print the entire file without consuming the next command.
 - **Files and disks.** `rd` removes only empty directories. Unquoted `*` and `?` in `del` or `rm` can permanently delete multiple files. `diskpart` is read-only. `compact` and `cipher` report that the requested operation is unsupported.
