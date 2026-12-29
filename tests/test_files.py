@@ -81,7 +81,7 @@ class FileCommands(unittest.TestCase):
             copy.assert_called_with(r"\\server\a b", "my #file")
 
     def test_extra_arguments_never_truncate_destinations(self):
-        for command, operation in (("copy", "TerminalX._copy_file"), ("mv", "shutil.move"),
+        for command, operation in (("copy", "TerminalX._copy_file"), ("mv", "os.rename"),
                                    ("rename", "os.rename")):
             with self.subTest(command=command), patch(operation) as op:
                 self.assertIn("two arguments", self.run_line(command + " a b c"))
@@ -129,6 +129,37 @@ class FileCommands(unittest.TestCase):
             self.assertEqual(Path("docs/note").read_bytes(), b"keep")
             self.assertFalse(Path("out").exists())
             self.assertFalse(Path("dest/alias").exists())
+
+    def test_failed_file_rename_cannot_overwrite_the_destination(self):
+        Path("source").write_bytes(b"new")
+        Path("saved").write_bytes(b"old")
+        for code in (errno.EACCES, errno.EIO):
+            with patch("os.rename", side_effect=OSError(code, "failed")):
+                self.assertIn("MOVE:", self.run_line("move source saved"))
+            self.assertEqual(Path("source").read_bytes(), b"new")
+            self.assertEqual(Path("saved").read_bytes(), b"old")
+
+    def test_cross_device_move_rolls_back_failed_source_removal(self):
+        Path("source").write_bytes(b"new")
+        unlink = os.unlink
+
+        def deny_source(path, *args, **kwargs):
+            if path == "source":
+                raise PermissionError("denied")
+            return unlink(path, *args, **kwargs)
+
+        with patch("os.rename", side_effect=OSError(errno.EXDEV, "cross-device")):
+            with patch("os.unlink", side_effect=deny_source):
+                self.assertIn("denied", self.run_line("move source saved"))
+                self.assertFalse(Path("saved").exists())
+                Path("saved").write_bytes(b"old")
+                self.assertIn("denied", self.run_line("move source saved"))
+                self.assertEqual(Path("saved").read_bytes(), b"old")
+                self.assertEqual(Path("source").read_bytes(), b"new")
+                self.assertEqual(set(os.listdir()), {"source", "saved"})
+            self.assertIn("Move completed", self.run_line("move source saved"))
+            self.assertEqual(set(os.listdir()), {"saved"})
+            self.assertEqual(Path("saved").read_bytes(), b"new")
 
     def test_file_move_fallback_never_writes_through_link(self):
         Path("source").write_bytes(b"new")
